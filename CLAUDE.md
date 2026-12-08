@@ -12,6 +12,8 @@ App Thi Online HPTTS — ứng dụng thi trắc nghiệm trực tuyến, tích 
 
 Repo này **độc lập** với `QuanlyTTDT-HPTTS` nhưng dùng chung Supabase project (hoặc project riêng). Kế hoạch tổng thể: `QuanlyTTDT-HPTTS/docs/KE_HOACH_APP_THI_ONLINE_TU_DAU.md`.
 
+**Đọc trước khi làm App thi/LMS hoặc bất cứ chỗ nối nào với app quản lý:** hợp đồng dữ liệu hai app `D:\Data\QuanlyTTDT-HPTTS\QuanltTTDT-HPTTS-api\docs\HOP_DONG_DU_LIEU_HAI_APP.md` (nhánh `feat/backend-l0` của repo app quản lý; chốt 08/12/2026: App thi + LMS chạy chung VPS, dùng chung API với app quản lý).
+
 ## Commands
 
 ```bash

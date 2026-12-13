@@ -13,6 +13,11 @@ import { QuizQuestionPicker } from './QuizQuestionPicker';
 const ICONS: Record<BlockType, typeof Video> = { video: Video, pdf: FileText, article: Newspaper, quiz: ListChecks };
 const field = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm';
 
+/** Host of this app's own backend: links to it get the 'vps' label once the backend leaves Supabase. */
+const OWN_STORAGE_HOST = (() => {
+  try { return new URL(String(import.meta.env.VITE_SUPABASE_URL ?? '')).hostname; } catch { return null; }
+})();
+
 function blockSummary(block: LessonBlockRow, quizItems: QuizItemRow[]): string {
   const parts = [BLOCK_LABELS[block.block_type]];
   if (block.block_type === 'quiz') {
@@ -163,7 +168,7 @@ export function BlockEditor({ lessonId, moduleId, blocks, quizItems }: { lessonI
                 value={form.url}
                 onChange={(event) => {
                   const url = event.target.value;
-                  setForm((current) => ({ ...current, url, provider: url.trim() ? guessProvider(url.trim()) : current.provider }));
+                  setForm((current) => ({ ...current, url, provider: url.trim() ? guessProvider(url.trim(), OWN_STORAGE_HOST) : current.provider }));
                 }}
                 placeholder={form.blockType === 'video' ? 'https://... (YouTube, Drive, máy chủ của trung tâm)' : 'https://... (file PDF)'}
                 className={field}

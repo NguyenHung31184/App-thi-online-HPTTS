@@ -4,7 +4,8 @@ import type { QuestionPayload, StoredQuestion } from '../domain/question-draft';
 import type { QuestionStatus } from '../domain/question-library';
 import type { QuestionBankItem } from '../../../types';
 
-const QUESTION_BUCKET = 'exam-uploads';
+// Ảnh câu hỏi để kho công khai riêng; exam-uploads (ảnh CCCD, giám sát thi) là kho riêng tư (Q43, 13/12/2026).
+const QUESTION_BUCKET = 'question-images';
 const QUESTION_COLUMNS = 'id, library_id, occupation_id, module_id, question_type, stem, options, answer_key, points, topic, difficulty, status, image_url, media_url, rubric';
 
 type Row = Record<string, unknown>;

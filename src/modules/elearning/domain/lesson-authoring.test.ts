@@ -21,6 +21,15 @@ describe('guessProvider', () => {
     expect(guessProvider('https://example.com/a.mp4')).toBe('external');
     expect(guessProvider('not a link')).toBe('external');
   });
+
+  it('labels links to this app\'s own backend (the VPS after the move) as vps', () => {
+    expect(guessProvider('https://cn1.103-249-200-64.sslip.io/storage/v1/object/public/x.mp4', 'cn1.103-249-200-64.sslip.io')).toBe('vps');
+    expect(guessProvider('https://CN1.103-249-200-64.sslip.io/a.pdf', 'cn1.103-249-200-64.sslip.io')).toBe('vps');
+    expect(guessProvider('https://other.example.com/a.pdf', 'cn1.103-249-200-64.sslip.io')).toBe('external');
+    // Still on Supabase: own host is *.supabase.co and keeps the old label.
+    expect(guessProvider('https://abc.supabase.co/storage/v1/x.pdf', 'abc.supabase.co')).toBe('supabase');
+    expect(guessProvider('https://cn1.103-249-200-64.sslip.io/a.pdf', null)).toBe('external');
+  });
 });
 
 describe('blockFormError', () => {

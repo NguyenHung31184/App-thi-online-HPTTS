@@ -99,8 +99,12 @@ export function blockFormFromRow(block: AssignedBlock): BlockForm {
   };
 }
 
-/** Storage provider read from the link, so the author rarely has to pick it. */
-export function guessProvider(url: string): StorageProvider {
+/**
+ * Storage provider read from the link, so the author rarely has to pick it.
+ * `ownStorageHost`: the host of this app's own backend (VITE_SUPABASE_URL). After the move off Supabase (CN3) it is the VPS,
+ * so links to it are labelled 'vps' instead of falling through to 'external'.
+ */
+export function guessProvider(url: string, ownStorageHost?: string | null): StorageProvider {
   let host: string;
   try {
     host = new URL(url).hostname.toLowerCase();
@@ -111,6 +115,7 @@ export function guessProvider(url: string): StorageProvider {
   if (host === 'res.cloudinary.com') return 'cloudinary';
   if (host === 'drive.google.com') return 'drive';
   if (host.endsWith('.supabase.co')) return 'supabase';
+  if (ownStorageHost && host === ownStorageHost.toLowerCase()) return 'vps';
   return 'external';
 }
 

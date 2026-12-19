@@ -1,4 +1,5 @@
 import { supabase } from '../../../platform/supabase/client';
+import * as ttdt from '../../../platform/ttdt/directory';
 import type {
   BlockFields, ClassAssignment, LearningClass, LessonBlockRow, LessonRow, LessonVersion, ProgressMark,
 } from '../domain/lesson-authoring';
@@ -140,13 +141,11 @@ export async function withdrawAssignment(assignmentId: string): Promise<void> {
 
 /** Classes whose course contains the module: the only classes the module's lessons can be assigned to. */
 export async function selectClassesForModule(moduleId: string): Promise<LearningClass[]> {
-  const { data: links, error: linkError } = await supabase.from('course_modules').select('course_id')
-    .eq('module_id', moduleId).eq('is_deleted', false);
+  const { data: links, error: linkError } = await ttdt.selectCourseIdsOfModule(moduleId);
   if (linkError) throw linkError;
   const courseIds = [...new Set(((links ?? []) as { course_id: string }[]).map((link) => link.course_id))];
   if (courseIds.length === 0) return [];
-  const { data, error } = await supabase.from('classes').select('id, name, code')
-    .in('course_id', courseIds).eq('is_deleted', false).order('name');
+  const { data, error } = await ttdt.selectActiveClassesOfCourses(courseIds);
   if (error) throw error;
   return ((data ?? []) as { id: string; name: string | null; code: string | null }[])
     .map((row) => ({ id: String(row.id), name: row.name ?? String(row.id), code: row.code ?? null }));
@@ -155,7 +154,7 @@ export async function selectClassesForModule(moduleId: string): Promise<Learning
 /** Number of enrolled learners per class. */
 export async function selectClassSizes(classIds: string[]): Promise<Record<string, number>> {
   if (classIds.length === 0) return {};
-  const { data, error } = await supabase.from('enrollments').select('class_id').in('class_id', classIds).eq('is_deleted', false);
+  const { data, error } = await ttdt.selectActiveEnrollmentClassIds(classIds);
   if (error) throw error;
   const sizes: Record<string, number> = {};
   for (const row of (data ?? []) as { class_id: string }[]) sizes[row.class_id] = (sizes[row.class_id] ?? 0) + 1;

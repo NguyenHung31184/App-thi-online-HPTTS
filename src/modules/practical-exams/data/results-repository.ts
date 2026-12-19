@@ -1,4 +1,5 @@
 import { supabase } from '../../../platform/supabase/client';
+import * as ttdt from '../../../platform/ttdt/directory';
 
 export interface ResultAttemptRow {
   id: string;
@@ -37,7 +38,7 @@ const SIGNED_SECONDS = 3600;
 
 /** Students enrolled in the class, sorted by given name as on the class lists. */
 export async function selectEnrolledStudents(classId: string): Promise<{ id: string; name: string; birthDate: string | null }[]> {
-  const { data, error } = await supabase.from('enrollments').select('student_id, students(id, name, dob)').eq('class_id', classId).eq('is_deleted', false);
+  const { data, error } = await ttdt.selectActiveEnrollmentsWithStudents(classId);
   if (error) throw error;
   return ((data ?? []) as Record<string, unknown>[])
     .map((e) => {
@@ -83,13 +84,13 @@ export async function selectResultPhotos(attemptId: string): Promise<(ResultPhot
 }
 
 export async function selectStudentName(studentId: string): Promise<{ name: string; birthDate: string | null } | null> {
-  const { data } = await supabase.from('students').select('name, dob').eq('id', studentId).maybeSingle();
+  const { data } = await ttdt.selectStudentNameDob(studentId);
   const row = data as { name?: string; dob?: string | null } | null;
   return row?.name ? { name: row.name, birthDate: row.dob ?? null } : null;
 }
 
 export async function selectProfileName(userId: string): Promise<string | null> {
-  const { data } = await supabase.from('profiles').select('name, email').eq('id', userId).maybeSingle();
+  const { data } = await ttdt.selectProfileNameEmail(userId);
   const row = data as { name?: string | null; email?: string | null } | null;
   return row?.name || row?.email || null;
 }

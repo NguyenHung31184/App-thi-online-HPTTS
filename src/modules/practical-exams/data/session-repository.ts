@@ -1,4 +1,5 @@
 import { supabase } from '../../../platform/supabase/client';
+import * as ttdt from '../../../platform/ttdt/directory';
 import type { PracticalExamSession, PracticalExamTemplate } from '../../../types';
 import type { CreatePracticalSessionInput, UpdatePracticalSessionInput } from '../domain/inputs';
 
@@ -32,7 +33,7 @@ export async function selectSessionWithTemplate(id: string): Promise<SessionWith
 }
 
 export async function selectClassName(classId: string): Promise<string | undefined> {
-  const { data } = await supabase.from('classes').select('name').eq('id', classId).single();
+  const { data } = await ttdt.selectClassName(classId);
   return (data as { name?: string } | null)?.name;
 }
 

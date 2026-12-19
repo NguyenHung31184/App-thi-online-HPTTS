@@ -1,4 +1,5 @@
 import { supabase } from '../../../platform/supabase/client';
+import * as ttdt from '../../../platform/ttdt/directory';
 import type { Attempt, Exam } from '../../../types';
 import type { ReviewQuestionRecord } from '../domain/attempt-review';
 
@@ -17,18 +18,18 @@ export async function selectExam(id: string): Promise<Exam | null> {
 }
 
 export async function selectProfile(userId: string): Promise<Record<string, unknown> | null> {
-  const { data } = await supabase.from('profiles').select('name, email, student_id').eq('id', userId).single();
+  const { data } = await ttdt.selectProfileNameEmailStudent(userId);
   return (data ?? null) as Record<string, unknown> | null;
 }
 
 /** The whole TTDT student row: the date of birth and CCCD columns differ between imports. */
 export async function selectStudentByExamEmail(email: string): Promise<Record<string, unknown> | null> {
-  const { data } = await supabase.from('students').select('*').eq('exam_account_email', email).maybeSingle();
+  const { data } = await ttdt.selectStudentRowByExamEmail(email);
   return (data ?? null) as Record<string, unknown> | null;
 }
 
 export async function selectStudentById(studentId: string): Promise<Record<string, unknown> | null> {
-  const { data } = await supabase.from('students').select('*').eq('id', studentId).maybeSingle();
+  const { data } = await ttdt.selectStudentRowById(studentId);
   return (data ?? null) as Record<string, unknown> | null;
 }
 

@@ -1,4 +1,5 @@
 import { supabase } from '../../../platform/supabase/client';
+import * as ttdt from '../../../platform/ttdt/directory';
 import type { ExamSyncLogEntry, PracticalSyncLogEntry, SyncStatus } from '../domain/sync-log';
 
 const LOG_LIMIT = 500;
@@ -23,7 +24,7 @@ export async function selectPracticalSyncLog(status?: SyncStatus): Promise<Pract
 export async function selectClassNamesById(classIds: string[]): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   if (classIds.length === 0) return map;
-  const { data, error } = await supabase.from('classes').select('id, name').in('id', classIds);
+  const { data, error } = await ttdt.selectClassNames(classIds);
   if (error) return map;
   (data ?? []).forEach((c: { id: string; name: string | null }) => {
     if (c?.name) map.set(c.id, c.name.trim());

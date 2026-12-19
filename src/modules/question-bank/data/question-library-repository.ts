@@ -1,4 +1,5 @@
 import { supabase } from '../../../platform/supabase/client';
+import * as ttdt from '../../../platform/ttdt/directory';
 import type { ModuleItem, Occupation } from '../../../types';
 import type {
   ImportSourceKind,
@@ -12,10 +13,7 @@ import type {
 type Row = Record<string, unknown>;
 
 export async function listQuestionLibraryOccupations(): Promise<Occupation[]> {
-  const { data, error } = await supabase
-    .from('courses')
-    .select('id, name, code')
-    .order('name');
+  const { data, error } = await ttdt.listCourses();
   if (error) throw error;
   return (data ?? []).map((row) => {
     const value = row as Row;
@@ -28,10 +26,7 @@ export async function listQuestionLibraryOccupations(): Promise<Occupation[]> {
 }
 
 export async function listQuestionLibraryModules(occupationId: string): Promise<ModuleItem[]> {
-  const { data, error } = await supabase
-    .from('course_modules')
-    .select('modules(id, name, code, is_deleted)')
-    .eq('course_id', occupationId);
+  const { data, error } = await ttdt.selectCourseModulesOfCourse(occupationId);
   if (error) throw error;
 
   const modules = new Map<string, ModuleItem>();

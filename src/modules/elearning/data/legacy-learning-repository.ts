@@ -1,4 +1,5 @@
 import { supabase } from '../../../platform/supabase/client';
+import * as ttdt from '../../../platform/ttdt/directory';
 import type { ElearningLesson, ElearningLessonBlock, ElearningProgress } from '../../../types';
 import type { UpsertProgressInput } from '../domain/legacy-learning';
 
@@ -8,18 +9,12 @@ import type { UpsertProgressInput } from '../domain/legacy-learning';
 export async function getModuleIdsByClassIds(classIds: string[]): Promise<string[]> {
   if (classIds.length === 0) return [];
 
-  const { data: classes, error: clsErr } = await supabase
-    .from('classes')
-    .select('course_id')
-    .in('id', classIds);
+  const { data: classes, error: clsErr } = await ttdt.selectCourseIdsOfClasses(classIds);
   if (clsErr) throw clsErr;
   const courseIds = [...new Set((classes ?? []).map((c: { course_id: string }) => c.course_id).filter(Boolean))];
   if (courseIds.length === 0) return [];
 
-  const { data: cms, error: cmErr } = await supabase
-    .from('course_modules')
-    .select('module_id')
-    .in('course_id', courseIds);
+  const { data: cms, error: cmErr } = await ttdt.selectModuleIdsOfCourses(courseIds);
   if (cmErr) throw cmErr;
   return [...new Set((cms ?? []).map((r: { module_id: string }) => r.module_id).filter(Boolean))];
 }
@@ -28,7 +23,7 @@ export async function getPublishedModuleLessonRows(moduleIds: string[]) {
   if (moduleIds.length === 0) return { modules: [], lessons: [] };
 
   const [{ data: modules, error: modErr }, { data: lessons, error: lesErr }] = await Promise.all([
-    supabase.from('modules').select('id, name, code').in('id', moduleIds),
+    ttdt.selectModulesByIds(moduleIds),
     supabase
       .from('elearning_lessons')
       .select('id, module_id, title, description, order_index, is_published')

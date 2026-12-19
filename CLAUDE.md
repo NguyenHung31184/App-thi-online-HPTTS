@@ -71,6 +71,7 @@ Mọi logic mới dùng luồng `ui → queries → application → data → Sup
 - `application/` không chứa JSX, toast hoặc state UI.
 - Module khác chỉ import từ `src/modules/<name>/public.ts`.
 - Chạy `npm run check:boundaries` cùng với typecheck và lint.
+- Bảng của app quản lý (`students`, `classes`, `enrollments`, `courses`, `modules`, `course_modules`, `profiles`) chỉ đọc qua `src/platform/ttdt/directory.ts`; test `directory.boundary.test.ts` chặn lời gọi thẳng. Ngoại lệ: `identity-access/data/profile-repository.ts` (đăng nhập, đổi ở L14).
 
 ### Two Auth Flows
 

@@ -1,4 +1,5 @@
 import { supabase } from '../../../platform/supabase/client';
+import * as ttdt from '../../../platform/ttdt/directory';
 import { validateProgressInput, type AssignedLesson, type RecordLearningInput, type LearningReceipt } from '../domain/assigned-learning';
 import type { AssignedProgress, AssignedQuizAttempt, LearningEnrollment } from '../domain/assigned-learning';
 import type { QuizResponse, QuizResult } from '../domain/quiz';
@@ -7,13 +8,12 @@ export async function getLearningEnrollments(): Promise<LearningEnrollment[]> {
   const { data: auth, error: authError } = await supabase.auth.getUser();
   if (authError) throw authError;
   if (!auth.user) throw new Error('Cần đăng nhập để tải bài học được giao.');
-  const { data: profile, error: profileError } = await supabase.from('profiles').select('student_id').eq('id',auth.user.id).single();
+  const { data: profile, error: profileError } = await ttdt.selectProfileStudentId(auth.user.id);
   if (profileError) throw profileError;
   if (!profile?.student_id) return [];
   const result: LearningEnrollment[] = [];
   for (let from=0; ; from+=500) {
-    const { data, error } = await supabase.from('enrollments').select('id, class_id, classes(name)')
-      .eq('student_id',profile.student_id).eq('is_deleted',false).order('id').range(from,from+499);
+    const { data, error } = await ttdt.selectActiveEnrollmentsOfStudent(profile.student_id, from, from+499);
     if (error) throw error;
     const rows = data ?? [];
     for (const row of rows) {

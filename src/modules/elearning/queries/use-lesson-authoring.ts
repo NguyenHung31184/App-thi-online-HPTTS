@@ -69,7 +69,8 @@ export function useMoveLesson() {
 export function useSaveLessonDetails(lessonId: string) {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: ({ title, description }: { title: string; description: string }) => saveLessonDetails(lessonId, title, description),
+    mutationFn: ({ title, description, hoursText }: { title: string; description: string; hoursText?: string }) =>
+      saveLessonDetails(lessonId, title, description, hoursText),
     onSuccess: refresh,
   });
 }
@@ -133,3 +134,6 @@ export function useRemoveQuizQuestion() {
   const refresh = useRefresh();
   return useMutation({ mutationFn: removeQuizItem, onSuccess: refresh });
 }
+
+/** Cờ LMS – Lát 1 cho màn soạn bài (giá trị chạy, nên đi qua lớp queries). */
+export { lmsHoursEnabled } from '../application/manage-lessons';

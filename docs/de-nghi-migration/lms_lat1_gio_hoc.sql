@@ -4,7 +4,8 @@
 -- LMS – Lát 1 (hợp đồng dữ liệu hai app, mục 4 và mục 6 bước 3): phía App thi cần để gửi giờ học trực tuyến (N4).
 -- 1. Giờ quy đổi của bài: elearning_lessons.recognized_hours (người soạn đặt), chép cố định vào phiên bản khi xuất bản.
 -- 2. Công nhận hoàn thành bài: bảng elearning_lesson_completions, database tự ghi khi học viên đủ điều kiện:
---    mọi khối video, PDF, bài viết của phiên bản đã hoàn thành, và mỗi khối quiz có một lượt đạt từ 50% (5/10) trở lên.
+--    mọi khối video, PDF, bài viết của phiên bản đã hoàn thành, và mỗi khối quiz có một lượt đạt theo mức đạt của khối
+--    (mặc định 80%). Chủ dự án chốt 80% ngày 19/12/2026, khác mục 4 hợp đồng dữ liệu (50%): cần sửa hợp đồng khi áp.
 --    Câu hỏi giữa bài chưa có trong App thi nên chưa xét (thêm khi có). Thu hồi công nhận là ghi thêm một dòng, không xóa.
 -- 3. Nhật ký học chỉ ghi thêm: elearning_learning_log; trigger chặn sửa, xóa.
 -- 4. Hàng đợi gửi N4: elearning_lms_hours_outbox, chỉ máy chủ App thi (service_role) đọc, ghi.
@@ -140,12 +141,14 @@ begin
      select 1 from public.elearning_enrollment_progress ep where ep.enrollment_id = p_enrollment_id
        and ep.assignment_id = p_assignment_id and ep.block_id = (b->>'id')::uuid and ep.status = 'completed');
   if v_missing > 0 then return; end if;
-  -- Khối quiz: mỗi khối có một lượt từ 50% trở lên (5/10, mục 4 hợp đồng dữ liệu).
+  -- Khối quiz: mỗi khối có một lượt đạt (passed) theo mức đạt của khối, mặc định 80% (chủ dự án chốt 19/12/2026).
+  -- Dùng cờ passed chứ không cố định 80, vì submit_quiz không cho làm lại khi đã đạt: khối đặt mức thấp hơn 80 thì học viên
+  -- đã đạt sẽ không bao giờ làm lại được để lên 80.
   select count(*) into v_quiz_count from jsonb_array_elements(v_v.blocks) b where b->>'block_type' = 'quiz';
   select count(*) into v_missing from jsonb_array_elements(v_v.blocks) b
    where b->>'block_type' = 'quiz' and not exists (
      select 1 from public.elearning_quiz_attempts qa where qa.enrollment_id = p_enrollment_id
-       and qa.assignment_id = p_assignment_id and qa.block_id = (b->>'id')::uuid and qa.score_percent >= 50);
+       and qa.assignment_id = p_assignment_id and qa.block_id = (b->>'id')::uuid and qa.passed);
   if v_missing > 0 then return; end if;
   select max(qa.score_percent) into v_best from public.elearning_quiz_attempts qa
    where qa.enrollment_id = p_enrollment_id and qa.assignment_id = p_assignment_id;
@@ -153,7 +156,7 @@ begin
       lesson_version_id, lesson_version, recognized_hours, evidence)
     values (p_enrollment_id, v_student, v_a.class_id, v_v.module_id, v_v.lesson_id, v_a.id, v_v.id, v_v.version,
       v_v.recognized_hours, jsonb_build_object('blocks', jsonb_array_length(v_v.blocks), 'quiz_blocks', v_quiz_count,
-      'best_quiz_percent', v_best, 'rule', 'lat1: xem du khoi bat buoc + quiz >= 50%'))
+      'best_quiz_percent', v_best, 'rule', 'lat1: xem du khoi bat buoc + quiz dat muc cua khoi'))
     on conflict (enrollment_id, lesson_version_id) do nothing
     returning id into v_id;
   if v_id is null then return; end if;
@@ -192,7 +195,7 @@ begin
   insert into public.elearning_learning_log (user_id, enrollment_id, assignment_id, block_id, event, detail)
     values (new.user_id, new.enrollment_id, new.assignment_id, new.block_id, 'quiz_submitted',
       jsonb_build_object('attempt_no', new.attempt_no, 'score_percent', new.score_percent, 'passed', new.passed));
-  if new.score_percent >= 50 then perform elearning_private.try_recognize_lesson(new.enrollment_id, new.assignment_id); end if;
+  if new.passed then perform elearning_private.try_recognize_lesson(new.enrollment_id, new.assignment_id); end if;
   return null;
 end $$;
 create trigger el_quiz_attempt_log_recognize after insert on public.elearning_quiz_attempts

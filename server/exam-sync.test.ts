@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import maintenance from '../api/exam-maintenance';
-import { deliverGrade, processSyncJob, type SyncJob } from './exam-sync';
+import { deliverGrade, processSyncJob, syncConfigFromEnv, type SyncJob } from './exam-sync';
 
 const config = { url: 'https://ttdt.example/grades', apiKey: 'test-key' };
 const job: SyncJob = { id: 'job', source: 'theory', attempt_id: 'attempt', lease_token: 'lease' };
@@ -92,5 +92,40 @@ describe('maintenance authentication', () => {
     response.status.mockReturnValue(response);
     await maintenance({method:'GET',headers:{authorization:header}} as VercelRequest,response as unknown as VercelResponse);
     expect(response.status).toHaveBeenCalledWith(401);
+  });
+});
+
+describe('TTDT delivery through the management API (N3 bản 2, ngày chuyển)', () => {
+  const apiConfig = { url: 'https://api.example/api/v1/integrations/exam-app/results', apiKey: 'test-key', target: 'api' as const };
+  it('keeps the Supabase Edge Function unless TTDT_SYNC_TARGET=api', () => {
+    expect(syncConfigFromEnv({ TTDT_RECEIVE_GRADES_URL: 'u', TTDT_API_KEY: 'k' })).toEqual({ url: 'u', apiKey: 'k', target: 'supabase' });
+    expect(syncConfigFromEnv({ TTDT_SYNC_TARGET: 'yes' }).target).toBe('supabase');
+    expect(syncConfigFromEnv({ TTDT_SYNC_TARGET: ' API ' }).target).toBe('api');
+  });
+  it('the old path still needs success:true, so an API answer alone is not accepted there', async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response('{"status":"recorded"}'));
+    await expect(deliverGrade(config, {}, send)).rejects.toThrow('TTDT HTTP 200');
+    expect(send.mock.calls[0][1]?.headers).toEqual({ 'Content-Type': 'application/json', 'x-api-key': 'test-key' });
+  });
+  it.each(['recorded', 'replaced', 'duplicate', 'exempt'])('accepts status %s with the machine key in both headers', async (status) => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ status, classId: 'class' })));
+    expect(await deliverGrade(apiConfig, { attempt_id: 'a' }, send)).toBe(`App quản lý đã nhận điểm (${status}).`);
+    expect(send.mock.calls[0][1]?.headers).toMatchObject({ 'x-api-key': 'test-key', Authorization: 'Bearer test-key' });
+  });
+  it('keeps the job for retry with the API code and hint when the grade book is locked', async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      code: 'GRADES_LOCKED', message: 'Sổ điểm của lớp này đã chốt nên không nhận thêm điểm.', hint: 'Quản trị mở lại sổ điểm rồi App thi gửi lại bài này.',
+    }), { status: 409 }));
+    await expect(deliverGrade(apiConfig, {}, send)).rejects.toThrow(/App quản lý HTTP 409: GRADES_LOCKED – Sổ điểm.*gửi lại/);
+  });
+  it('rejects a 200 answer without a known status', async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response('{"success":true}'));
+    await expect(deliverGrade(apiConfig, {}, send)).rejects.toThrow('App quản lý HTTP 200');
+  });
+  it('logs the API receipt on the sync log', async () => {
+    const { admin, log } = fakeDatabase();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"status":"recorded"}')));
+    expect((await processSyncJob(admin, job, apiConfig)).success).toBe(true);
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ status: 'success', response: 'App quản lý đã nhận điểm (recorded).' }));
   });
 });

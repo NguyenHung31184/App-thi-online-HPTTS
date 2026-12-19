@@ -2,7 +2,25 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { isExamPassed } from '../src/shared/domain/exam-result.js';
 
 export interface SyncJob { id: string; source: 'theory' | 'practical'; attempt_id: string; lease_token: string }
-export interface SyncConfig { url: string; apiKey: string }
+/**
+ * Nơi nhận điểm. `supabase` (mặc định): Edge Function receive-exam-results, trả `{ success: true }`.
+ * `api`: API app quản lý, `POST /api/v1/integrations/exam-app/results` (hợp đồng dữ liệu N3 bản 2), trả `{ status }`.
+ * Chỉ bật `api` vào ngày chuyển, cùng lúc đổi địa chỉ và khóa: không gửi một bài vào cả hai nơi.
+ */
+export type SyncTarget = 'supabase' | 'api';
+export interface SyncConfig { url: string; apiKey: string; target?: SyncTarget }
+
+/** Cấu hình gửi điểm từ biến môi trường máy chủ. `TTDT_SYNC_TARGET=api` mới bật đường API; còn lại giữ đường cũ. */
+export function syncConfigFromEnv(env: Record<string, string | undefined> = process.env): Required<SyncConfig> {
+  return {
+    url: env.TTDT_RECEIVE_GRADES_URL ?? '',
+    apiKey: env.TTDT_API_KEY ?? '',
+    target: env.TTDT_SYNC_TARGET?.trim().toLowerCase() === 'api' ? 'api' : 'supabase',
+  };
+}
+
+/** Kết quả API app quản lý coi là đã nhận xong (exempt: học viên được miễn mô đun, nhận để không gửi lại). */
+const API_ACCEPTED = new Set(['recorded', 'replaced', 'duplicate', 'exempt']);
 export class SyncError extends Error {
   status: number;
   constructor(status: number, message: string) { super(message); this.status = status; }
@@ -67,25 +85,35 @@ export async function prepareSync(admin: SupabaseClient, source: 'theory' | 'pra
   };
 }
 
-export async function deliverGrade(config: SyncConfig, payload: unknown, send: typeof fetch = fetch): Promise<void> {
+export async function deliverGrade(config: SyncConfig, payload: unknown, send: typeof fetch = fetch): Promise<string> {
+  const api = config.target === 'api';
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', 'x-api-key': config.apiKey };
+  if (api) headers.Authorization = `Bearer ${config.apiKey}`;
   const response = await send(config.url, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': config.apiKey },
-    body: JSON.stringify(payload), signal: AbortSignal.timeout(20_000),
+    method: 'POST', headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(20_000),
   });
   const text = await response.text();
-  let body: { success?: boolean };
-  try { body = JSON.parse(text) as { success?: boolean }; }
+  let body: { success?: boolean; status?: unknown; code?: unknown; message?: unknown; hint?: unknown };
+  try { body = JSON.parse(text) as typeof body; }
   catch { throw new Error(`TTDT trả dữ liệu không hợp lệ (HTTP ${response.status}).`); }
-  if (!response.ok || body?.success !== true) throw new Error(`TTDT HTTP ${response.status}: ${text.slice(0, 500)}`);
+  if (!api) {
+    if (!response.ok || body?.success !== true) throw new Error(`TTDT HTTP ${response.status}: ${text.slice(0, 500)}`);
+    return 'TTDT đã nhận điểm.';
+  }
+  if (response.ok && typeof body?.status === 'string' && API_ACCEPTED.has(body.status)) return `App quản lý đã nhận điểm (${body.status}).`;
+  // Lỗi của API có mã và gợi ý (ví dụ GRADES_LOCKED: mở lại sổ điểm rồi gửi lại); việc ở lại hàng đợi để gửi lại.
+  const reason = [body?.code, body?.message, body?.hint].filter((part) => typeof part === 'string' && part).join(' – ');
+  throw new Error(`App quản lý HTTP ${response.status}: ${(reason || text).slice(0, 500)}`);
 }
 
 export async function processSyncJob(admin: SupabaseClient, job: SyncJob, config: SyncConfig) {
   let prepared: Awaited<ReturnType<typeof prepareSync>> | undefined;
   let failure: string | null = null;
+  let received = 'TTDT đã nhận điểm.';
   try {
     prepared = await prepareSync(admin, job.source, job.attempt_id);
     if (!prepared.trial) {
-      await deliverGrade(config, prepared.payload);
+      received = await deliverGrade(config, prepared.payload);
       const { error } = await admin.from(prepared.table).update({ synced_to_ttdt_at: new Date().toISOString() }).eq('id', job.attempt_id);
       if (error) throw new Error(error.message);
     }
@@ -94,7 +122,7 @@ export async function processSyncJob(admin: SupabaseClient, job: SyncJob, config
   const fallbackLog = job.source === 'theory' ? { attempt_id: job.attempt_id } : { practical_attempt_id: job.attempt_id };
   const { error: logError } = await admin.from(logTable).insert({
     ...(prepared?.log ?? fallbackLog), payload: prepared?.payload ?? null,
-    status: failure ? 'failed' : 'success', response: failure ?? 'TTDT đã nhận điểm.',
+    status: failure ? 'failed' : 'success', response: failure ?? received,
   });
   if (logError) failure ??= `Không ghi được nhật ký: ${logError.message}`;
   const { data: finished, error } = await admin.rpc('finish_exam_sync_job', {

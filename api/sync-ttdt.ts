@@ -1,12 +1,12 @@
 import { createClient } from '@supabase/supabase-js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { prepareSync, processSyncJob, SyncError, type SyncJob } from '../server/exam-sync.js';
+import { prepareSync, processSyncJob, SyncError, syncConfigFromEnv, type SyncJob } from '../server/exam-sync.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   if (req.method !== 'POST') { res.status(405).json({ success: false, message: 'Method not allowed' }); return; }
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const config = { url: process.env.TTDT_RECEIVE_GRADES_URL ?? '', apiKey: process.env.TTDT_API_KEY ?? '' };
+  const config = syncConfigFromEnv();
   if (!url || !key || !config.url || !config.apiKey) { res.status(500).json({ success: false, message: 'Thiếu cấu hình đồng bộ TTDT trên máy chủ.' }); return; }
   const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
   if (!token) { res.status(401).json({ success: false, message: 'Bạn chưa đăng nhập.' }); return; }

@@ -5,6 +5,10 @@ import {
   insertQuizItem, removeQuizItem, searchBankQuestions, selectQuizItems,
 } from '../data/lesson-authoring-repository';
 import type { QuizItemRow } from '../domain/quiz';
+import { parseRecognizedHours } from '../domain/lms-hours';
+
+/** LMS – Lát 1: ô giờ quy đổi của bài chỉ hiện khi database đã có cột (migration của app quản lý đã áp). */
+export const lmsHoursEnabled = import.meta.env.VITE_LMS_HOURS_ENABLED === '1';
 import {
   assignmentFormError, assignmentProgress, blockFieldsFromForm, blockFormError, nextOrderIndex, swapPair,
   type AssignmentForm, type BlockForm, type ClassAssignment, type LearningClass, type LessonBlockRow, type LessonRow,
@@ -40,10 +44,16 @@ export async function createLesson(moduleId: string, title: string, siblings: Le
   return insertLesson({ module_id: moduleId, title: name, description: null, order_index: nextOrderIndex(siblings) });
 }
 
-export async function saveLessonDetails(lessonId: string, title: string, description: string): Promise<void> {
+export async function saveLessonDetails(lessonId: string, title: string, description: string, hoursText?: string): Promise<void> {
   const name = title.trim();
   if (!name) throw new Error('Chưa nhập tên bài học.');
-  await updateLessonRow(lessonId, { title: name, description: description.trim() || null });
+  let recognized_hours: number | null | undefined;
+  if (lmsHoursEnabled && hoursText !== undefined) {
+    const parsed = parseRecognizedHours(hoursText);
+    if (!parsed.ok) throw new Error(parsed.error);
+    recognized_hours = parsed.hours;
+  }
+  await updateLessonRow(lessonId, { title: name, description: description.trim() || null, recognized_hours });
 }
 
 /** Moves a lesson to the trash. Refused while a class still has it assigned: learners would lose a required lesson. */

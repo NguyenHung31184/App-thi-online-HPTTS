@@ -13,6 +13,8 @@ export interface LessonRow {
   is_published: boolean;
   created_at: string;
   updated_at: string;
+  /** Giờ quy đổi (LMS – Lát 1); chỉ đọc khi bật VITE_LMS_HOURS_ENABLED, vì cột có sau migration của app quản lý. */
+  recognized_hours?: number | null;
 }
 
 /** A block of the editable draft. The published copy students read is `LessonVersion.blocks`. */

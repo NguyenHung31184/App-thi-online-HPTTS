@@ -6,7 +6,9 @@ import { GRADABLE_QUESTION_TYPES, isGradable, type BankQuestionOption, type Quiz
 
 // The e-learning tables are created by the management app's migrations; this app only reads and writes them.
 
-const LESSON_COLUMNS = 'id, module_id, title, description, order_index, is_published, created_at, updated_at';
+// Cột giờ quy đổi chỉ có sau migration LMS – Lát 1 (docs/de-nghi-migration); tắt cờ thì không đọc, không ghi cột này.
+const LMS_HOURS_ENABLED = import.meta.env.VITE_LMS_HOURS_ENABLED === '1';
+const LESSON_COLUMNS: string = `id, module_id, title, description, order_index, is_published, created_at, updated_at${LMS_HOURS_ENABLED ? ', recognized_hours' : ''}`;
 const BLOCK_COLUMNS =
   'id, lesson_id, block_type, title, content_url, storage_provider, body_richtext, duration_seconds, quiz_pass_percent, quiz_max_attempts, order_index';
 const VERSION_COLUMNS = 'id, lesson_id, version, module_id, title, description, blocks, published_at';
@@ -19,14 +21,14 @@ export async function selectLessons(moduleId: string): Promise<LessonRow[]> {
   const { data, error } = await supabase.from('elearning_lessons').select(LESSON_COLUMNS)
     .eq('module_id', moduleId).eq('is_deleted', false).order('order_index').order('created_at');
   if (error) throw error;
-  return (data ?? []) as LessonRow[];
+  return (data ?? []) as unknown as LessonRow[];
 }
 
 export async function selectLesson(lessonId: string): Promise<LessonRow | null> {
   const { data, error } = await supabase.from('elearning_lessons').select(LESSON_COLUMNS)
     .eq('id', lessonId).eq('is_deleted', false).maybeSingle();
   if (error) throw error;
-  return (data as LessonRow | null) ?? null;
+  return (data as unknown as LessonRow | null) ?? null;
 }
 
 export async function insertLesson(input: Pick<LessonRow, 'module_id' | 'title' | 'description' | 'order_index'>): Promise<LessonRow> {
@@ -34,14 +36,16 @@ export async function insertLesson(input: Pick<LessonRow, 'module_id' | 'title' 
   const { data, error } = await supabase.from('elearning_lessons')
     .insert({ ...input, created_by: auth.user?.id ?? null }).select(LESSON_COLUMNS).single();
   if (error) throw error;
-  return data as LessonRow;
+  return data as unknown as LessonRow;
 }
 
 export async function updateLessonRow(
   lessonId: string,
-  changes: Partial<Pick<LessonRow, 'title' | 'description' | 'order_index'>> & { is_deleted?: boolean },
+  changes: Partial<Pick<LessonRow, 'title' | 'description' | 'order_index' | 'recognized_hours'>> & { is_deleted?: boolean },
 ): Promise<void> {
-  const { error } = await supabase.from('elearning_lessons').update({ ...changes, updated_at: now() }).eq('id', lessonId);
+  const { recognized_hours: hours, ...rest } = changes;
+  const row = LMS_HOURS_ENABLED && hours !== undefined ? { ...rest, recognized_hours: hours } : rest;
+  const { error } = await supabase.from('elearning_lessons').update({ ...row, updated_at: now() }).eq('id', lessonId);
   if (error) throw error;
 }
 

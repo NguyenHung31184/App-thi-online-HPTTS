@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { processSyncJob, type SyncJob } from '../server/exam-sync.js';
+import { lmsHoursConfigFromEnv, syncLmsHours } from '../server/lms-hours-sync.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   res.setHeader('Cache-Control', 'no-store');
@@ -36,7 +37,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       processed += jobs.length;
       failed += results.filter((result) => result.status === 'rejected' || !result.value.success).length;
     }
-    res.status(200).json({ finalized, processed, failed });
+    // Giờ học trực tuyến (N4): tắt mặc định, chỉ chạy khi LMS_HOURS_SYNC_ENABLED=1. Lỗi ở đây không làm hỏng phần điểm thi.
+    const lmsConfig = lmsHoursConfigFromEnv();
+    let lms: Awaited<ReturnType<typeof syncLmsHours>> | { error: string } | undefined;
+    if (lmsConfig && Date.now() - started < 35000) {
+      try { lms = await syncLmsHours(admin, lmsConfig); }
+      catch (lmsError) { lms = { error: lmsError instanceof Error ? lmsError.message : 'LMS hours sync failed' }; }
+    }
+    res.status(200).json(lms ? { finalized, processed, failed, lms } : { finalized, processed, failed });
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Maintenance failed' });
   }

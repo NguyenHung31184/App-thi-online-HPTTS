@@ -12,7 +12,10 @@ const studentLabel = (row: AccessFailure) => [row.studentName, row.studentCode].
 export function AccessLockAlert() {
   const failures = useAccessFailures();
   const unlock = useUnlockAccess();
-  const rows = sortFailures(failures.data ?? [], Date.now());
+  // Giờ tính "còn bao nhiêu phút" lấy theo lần tải danh sách gần nhất (làm mới mỗi 15 giây), không gọi Date.now()
+  // trong lúc vẽ để màn hình không đổi số giữa hai lần vẽ (quy tắc react-hooks/purity).
+  const nowMs = failures.dataUpdatedAt;
+  const rows = sortFailures(failures.data ?? [], nowMs);
 
   if (failures.error) {
     return (
@@ -43,7 +46,7 @@ export function AccessLockAlert() {
       </p>
       <ul className="mt-2 divide-y divide-amber-200">
         {rows.map((row) => {
-          const minutes = minutesLeft(row.lockedUntil, Date.now());
+          const minutes = minutesLeft(row.lockedUntil, nowMs);
           const busy = unlock.isPending && unlock.variables?.userId === row.userId && unlock.variables?.windowId === row.windowId;
           return (
             <li key={`${row.windowId}:${row.userId}`} className="flex flex-wrap items-center justify-between gap-2 py-2">

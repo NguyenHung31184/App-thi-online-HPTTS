@@ -89,6 +89,10 @@ beforeAll(async () => {
     CREATE FUNCTION is_class_grades_locked(p_class_id text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $$
       SELECT EXISTS (SELECT 1 FROM class_grade_locks WHERE class_id=p_class_id AND unlocked_at IS NULL) $$;`);
   await db.exec(await migration('20261223090000_exam_sync_blocked.sql'));
+  await db.exec(`ALTER TABLE profiles ADD name text;
+    CREATE TABLE IF NOT EXISTS students(id text PRIMARY KEY,student_code text,name text);
+    CREATE TABLE IF NOT EXISTS modules(id text PRIMARY KEY,name text);`);
+  await db.exec(await migration('20261223140000_exam_sync_problem_list.sql'));
   await sql('INSERT INTO profiles VALUES($1,$1,\'student\',NULL),($2,$2,\'student\',NULL),($3,NULL,\'teacher\',\'teacher\')',[student,other,teacher]);
   await sql("INSERT INTO profiles(id,role,account_kind) VALUES($1,'admin','staff')",[staff]);
   await sql("INSERT INTO classes VALUES($1,'Lớp thử')",[classId]);
@@ -379,6 +383,49 @@ describe('durable sync queue', () => {
       await sql("INSERT INTO exam_sync_jobs(source,attempt_id,target_key,completed_at,status) SELECT source,$1,target_key,completed_at+interval '1 second','success' FROM exam_sync_jobs",[other]);
       await sql('SELECT * FROM claim_exam_sync_job()');
       expect((await sql('SELECT status FROM exam_sync_jobs WHERE id=$1',[job.id]))[0].status).toBe('superseded');
+    });
+    it('lists what needs a person with class, learner and module, for exam staff only', async () => {
+      await sql("INSERT INTO students VALUES($1,'HV01','Học viên thử')",[student]);
+      await sql("INSERT INTO modules VALUES($1,'Mô-đun thử')",[moduleId]);
+      const { id,job } = await claimed(true);
+      await finish(job,'blocked','GRADES_LOCKED');
+      await login(teacher);
+      expect(await sql('SELECT * FROM list_exam_sync_problems()')).toMatchObject([{ attempt_id:id,source:'theory',status:'blocked',error_code:'GRADES_LOCKED',
+        class_name:'Lớp thử',student_code:'HV01',student_name:'Học viên thử',module_name:'Mô-đun thử',exam_title:'Exam' }]);
+      await login(student);
+      await expect(sql('SELECT * FROM list_exam_sync_problems()')).rejects.toThrow('Chỉ quản trị và giáo viên');
+    });
+    it('lists a practical grade by the learner of the attempt', async () => {
+      await sql("INSERT INTO students VALUES($1,'HV02','Học viên thực hành')",[student]);
+      const [a] = await sql<{id:string}>("INSERT INTO practical_attempts(session_id,user_id,status) VALUES($1,$2,'grading') RETURNING id",[sessionId,student]);
+      await sql("INSERT INTO exam_sync_jobs(source,attempt_id,target_key,completed_at,status,error_code,blocked_at) VALUES('practical',$1,'k',now(),'blocked','REFUSED',now())",[a.id]);
+      await login(teacher);
+      expect(await sql('SELECT * FROM list_exam_sync_problems()')).toMatchObject([{ attempt_id:a.id,source:'practical',class_name:'Lớp thử',student_code:'HV02',exam_title:'Practical' }]);
+    });
+    it('lets only an admin drop a grade, with a reason, and only an admin bring it back', async () => {
+      const { id,job } = await claimed(true);
+      await finish(job,'blocked','GRADES_LOCKED');
+      await sql("UPDATE profiles SET exam_role='admin',name='Quản trị thử' WHERE id=$1",[staff]);
+      const drop = (reason: string) => sql<{ok:boolean}>('SELECT dismiss_exam_sync_job($1,$2) ok',[job.id,reason]);
+      await db.exec('SAVEPOINT s');
+      await login(teacher);
+      await expect(drop('bài chấm thử, không tính')).rejects.toThrow('Chỉ quản trị');
+      await db.exec('ROLLBACK TO s');
+      await login(staff);
+      await expect(drop('   thử    ')).rejects.toThrow('ít nhất 10 ký tự');
+      await db.exec('ROLLBACK TO s');
+      await login(staff);
+      expect((await drop('bài chấm thử, không tính'))[0].ok).toBe(true);
+      expect((await drop('bấm lần thứ hai nhé'))[0].ok).toBe(false);
+      expect(await sql('SELECT status,dismissed_by_name,dismiss_reason FROM list_exam_sync_problems()'))
+        .toEqual([{ status:'cancelled',dismissed_by_name:'Quản trị thử',dismiss_reason:'bài chấm thử, không tính' }]);
+      await db.exec('RESET ROLE');
+      await sql('UPDATE class_grade_locks SET unlocked_at=now()');
+      await makeDue();
+      expect(await sql('SELECT * FROM claim_exam_sync_job()')).toEqual([]);
+      expect((await sql("SELECT requeue_exam_sync_job('theory',$1) ok",[id]))[0].ok).toBe(false);
+      expect((await sql("SELECT requeue_exam_sync_job('theory',$1,true) ok",[id]))[0].ok).toBe(true);
+      expect((await sql('SELECT * FROM claim_exam_sync_job()')).length).toBe(1);
     });
     it('is not callable by signed-in users', async () => {
       await login(teacher);

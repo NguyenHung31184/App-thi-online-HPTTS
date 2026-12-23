@@ -15,6 +15,7 @@ describe('teacherCanOpen', () => {
     '/admin/report',
     '/admin/attempts/att-1/result',
     '/admin/report/',
+    '/admin/sync',
   ])('opens %s', (path) => {
     expect(teacherCanOpen(path)).toBe(true);
   });
@@ -28,7 +29,6 @@ describe('teacherCanOpen', () => {
     '/admin/practical-templates',
     '/admin/practical-sessions/new',
     '/admin/practical-grading/att-1',
-    '/admin/sync',
     '/admin/reports',
     '/admin/exams-x',
     '/adminx',

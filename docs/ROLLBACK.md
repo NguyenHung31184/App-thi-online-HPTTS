@@ -4,6 +4,22 @@ Mỗi dòng = 1 điểm khôi phục. Thêm entry MỚI Ở ĐẦU.
 
 ---
 
+## 2026-12-23 — Gửi điểm, Lát 2: danh sách "Cần xử lý"
+
+**Migration:** `20261223140000_exam_sync_problem_list.sql`, cần `20261223090000_exam_sync_blocked.sql` trước. Phải áp TRƯỚC khi phát hành code: code mới gọi `requeue_exam_sync_job` có thêm tham số và `list_exam_sync_problems`.
+
+### Những gì đã thay đổi
+- Màn `/admin/sync` có danh sách điểm đã dừng gửi, kèm lý do và cách sửa; quản trị và giáo viên bấm "Gửi lại", chỉ quản trị bấm "Bỏ, không gửi" (bắt buộc lý do). Nhãn đầu trang tách "cần xử lý" và "chờ gửi".
+- Trạng thái mới `cancelled` của `exam_sync_jobs`. Học viên chỉ thấy "Nhà trường đang xử lý".
+
+### Cách rollback
+Phát hành lại bản trước. Code Lát 1 vẫn chạy với database này (tham số mới có mặc định). Phần thêm ở database để lại; muốn gửi lại điểm đã bỏ:
+```sql
+UPDATE exam_sync_jobs SET status = 'pending', attempts = 0, next_attempt_at = now() WHERE status = 'cancelled' AND id = '<id>';
+```
+
+---
+
 ## 2026-12-23 — Gửi điểm: dừng khi cần người xử lý (migration `20261223090000`, CHƯA áp production)
 
 - Thứ tự phát hành: migration → Edge Function `receive-exam-results` (repo app quản lý) → code App thi. Code mới gọi

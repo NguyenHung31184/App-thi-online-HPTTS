@@ -123,5 +123,5 @@ export async function processSyncJob(admin: SupabaseClient, job: SyncJob, config
   });
   if (error) throw new Error(error.message);
   if (!finished) throw new Error('Phiên xử lý đồng bộ đã hết hiệu lực.');
-  return { success: failure === null, blocked: blockedCode !== null, message: failure ?? undefined };
+  return { success: failure === null, blocked: blockedCode !== null, code: blockedCode ?? undefined, message: failure ?? undefined };
 }

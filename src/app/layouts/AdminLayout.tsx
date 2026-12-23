@@ -27,7 +27,7 @@ const adminTitles: Record<string, string> = {
   '/admin/practical-grading': 'Kết quả thực hành',
   '/admin/report': 'Báo cáo lý thuyết',
   '/admin/lessons': 'Bài học',
-  '/admin/sync': 'Nhật ký đồng bộ TTDT',
+  '/admin/sync': 'Gửi điểm về sổ điểm',
 };
 
 function getAdminTitle(pathname: string): string {
@@ -63,6 +63,7 @@ export default function AdminLayout() {
             { to: '/admin/question-libraries', label: 'Ngân hàng câu hỏi', icon: QuestionBankIcon },
             { to: '/admin/exams', label: 'Đề thi & ma trận', icon: ExamIcon },
             { to: '/admin/report', label: 'Báo cáo lý thuyết', icon: ReportIcon },
+            { to: '/admin/sync', label: 'Gửi điểm về sổ điểm', icon: SyncIcon },
           ],
         },
       ];
@@ -100,7 +101,7 @@ export default function AdminLayout() {
       {
         id: 'system',
         title: 'Hệ thống',
-        items: [{ to: '/admin/sync', label: 'Nhật ký đồng bộ TTDT', icon: SyncIcon }],
+        items: [{ to: '/admin/sync', label: 'Gửi điểm về sổ điểm', icon: SyncIcon }],
       },
     ];
   }, [isTeacher]);
@@ -122,7 +123,7 @@ export default function AdminLayout() {
       navSections={navSections}
       title={title}
       breadcrumb="Quản trị"
-      headerChips={<><AppSwitcher userId={user.id} /><NetworkChip />{!isTeacher && <SyncStatusChip />}</>}
+      headerChips={<><AppSwitcher userId={user.id} /><NetworkChip /><SyncStatusChip /></>}
       userEmail={user.email}
       userRole={isTeacher ? 'Giáo viên' : 'Admin'}
       onLogout={() => signOut()}
@@ -130,7 +131,7 @@ export default function AdminLayout() {
       setSidebarOpen={setSidebarOpen}
     >
       <div className="max-w-5xl mx-auto w-full">
-        <Outlet />
+        <Outlet context={{ isAdmin: !isTeacher }} />
       </div>
     </AppLayout>
   );

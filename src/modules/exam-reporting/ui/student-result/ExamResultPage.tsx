@@ -22,17 +22,11 @@ export default function ExamResultPage() {
 
   const state = location.state as {
     syncSkipped?: boolean;
-    syncMissingModule?: boolean;
-    syncMissingStudentId?: boolean;
-    syncMissingClassId?: boolean;
     isTrial?: boolean;
   } | null;
   const search = new URLSearchParams(location.search ?? '');
   const isTrial = state?.isTrial ?? search.has('isTrial');
   const syncSkipped = state?.syncSkipped ?? search.has('syncSkipped');
-  const syncMissingModule = state?.syncMissingModule ?? search.has('syncMissingModule');
-  const syncMissingStudentId = state?.syncMissingStudentId ?? search.has('syncMissingStudentId');
-  const syncMissingClassId = state?.syncMissingClassId ?? search.has('syncMissingClassId');
 
   // Khi bị disqualify, total_max = NULL trong DB → fallback về 100 (không dùng exam.total_questions vì đó là đếm câu, không phải tổng điểm)
   const denom = attempt?.disqualified
@@ -200,21 +194,8 @@ export default function ExamResultPage() {
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
               </svg>
               <div>
-                <p className="text-sm font-medium text-amber-800">Điểm chưa đồng bộ sang TTDT.</p>
-                {autoSyncStatus === 'failed' ? (
-                  <p className="text-sm text-amber-700 mt-0.5">
-                    Tự động đồng bộ thất bại. Admin vào trang <strong>Đồng bộ điểm</strong> để retry thủ công.
-                  </p>
-                ) : (
-                  <ul className="list-disc pl-4 mt-1 text-sm text-amber-700 space-y-0.5">
-                    {syncMissingModule && <li>Đề thi chưa gắn mô-đun (module_id).</li>}
-                    {syncMissingClassId && <li>Kỳ thi chưa gắn lớp (class_id).</li>}
-                    {syncMissingStudentId && <li>Tài khoản thi chưa có student_id (chưa xác thực CCCD).</li>}
-                    {!syncMissingModule && !syncMissingClassId && !syncMissingStudentId && (
-                      <li>Chưa đủ điều kiện đồng bộ — kiểm tra mô-đun, lớp, CCCD/student_id.</li>
-                    )}
-                  </ul>
-                )}
+                <p className="text-sm font-medium text-amber-800">Nhà trường đang xử lý việc ghi điểm vào sổ.</p>
+                <p className="text-sm text-amber-700 mt-0.5">Bài làm và điểm của bạn đã được lưu. Bạn không cần làm gì thêm.</p>
               </div>
             </div>
           )}

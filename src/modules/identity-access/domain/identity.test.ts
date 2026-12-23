@@ -40,7 +40,7 @@ describe('admin area guard', () => {
     expect(at('admin', '/admin/sync')).toEqual({ kind: 'allow' });
     expect(at('teacher', '/admin/report')).toEqual({ kind: 'allow' });
     expect(at('teacher', '/admin/windows')).toEqual({ kind: 'redirect', to: '/admin/dashboard' });
-    expect(at('teacher', '/admin/sync')).toEqual({ kind: 'redirect', to: '/admin/dashboard' });
+    expect(at('teacher', '/admin/sync')).toEqual({ kind: 'allow' });
   });
 });
 

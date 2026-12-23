@@ -39,7 +39,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     if (enqueueError) throw new Error(enqueueError.message);
     // Staff press "Thử lại" after fixing the cause; a student's page only sends what is already due.
     if (staff) {
-      const { error: requeueError } = await admin.rpc('requeue_exam_sync_job', { p_source: source, p_attempt_id: attemptId });
+      const { error: requeueError } = await admin.rpc('requeue_exam_sync_job', {
+        p_source: source, p_attempt_id: attemptId, p_include_cancelled: profile?.exam_role === 'admin',
+      });
       if (requeueError) throw new Error(requeueError.message);
     }
     const { data: jobs, error } = await admin.rpc('claim_exam_sync_job', { p_source: source, p_attempt_id: attemptId });
@@ -48,7 +50,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     if (!job) {
       const { data: existing, error: existingError } = await admin.from('exam_sync_jobs').select('status').eq('source', source).eq('attempt_id', attemptId).single();
       if (existingError) throw new Error(existingError.message);
-      if (existing.status === 'blocked') { res.status(409).json({ success: false, message: BLOCKED_FOR_STUDENT }); return; }
+      if (existing.status === 'cancelled' && staff) { res.status(409).json({ success: false, message: 'Quản trị đã bỏ việc gửi điểm này. Muốn gửi lại, nhờ quản trị bấm "Gửi lại".' }); return; }
+      if (existing.status === 'blocked' || existing.status === 'cancelled') { res.status(409).json({ success: false, message: BLOCKED_FOR_STUDENT }); return; }
       const success = existing.status === 'success' || existing.status === 'superseded';
       res.status(success ? 200 : 202).json({ success, message: success ? 'Điểm đã được đồng bộ hoặc đã có kết quả mới hơn.' : 'Điểm đang chờ đồng bộ tự động.' });
       return;

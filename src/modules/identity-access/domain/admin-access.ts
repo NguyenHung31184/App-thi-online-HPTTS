@@ -6,6 +6,7 @@ const TEACHER_SECTIONS = [
   '/admin/question-libraries',
   '/admin/report',
   '/admin/attempts',
+  '/admin/sync',
 ];
 
 /** `/admin` itself only redirects to the dashboard, so it matches exactly and never as a prefix. */

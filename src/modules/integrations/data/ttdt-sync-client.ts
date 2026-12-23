@@ -3,6 +3,8 @@ import { supabase } from '../../../platform/supabase/client';
 export interface SyncResult {
   success: boolean;
   message?: string;
+  /** Set when TTDT refused and sending stopped; see `problemHelp`. */
+  code?: string;
 }
 
 /** The TTDT grade sync is switched on per deployment (`VITE_TTDT_SYNC_ENABLED=1`). */
@@ -20,8 +22,8 @@ export async function requestSync(body: { source: 'theory' | 'practical'; attemp
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session.access_token}` },
       body: JSON.stringify(body),
     });
-    const result = await response.json() as { success?: boolean; message?: string };
-    return { success: response.ok && result.success === true, message: result.message };
+    const result = await response.json() as { success?: boolean; message?: string; code?: string };
+    return { success: response.ok && result.success === true, message: result.message, code: result.code };
   } catch (error) {
     return { success: false, message: error instanceof Error ? error.message : 'Không thể gọi dịch vụ đồng bộ TTDT.' };
   }

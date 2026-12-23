@@ -1,8 +1,9 @@
 import type { Attempt } from '../../../types';
 import {
-  countWaitingSyncJobs, practicalAttemptExists, selectClassNamesById, selectExamSyncLog, selectPracticalSyncLog, selectTheoryAttemptRef,
+  countSyncQueue, dismissSyncJob, practicalAttemptExists, selectClassNamesById, selectExamSyncLog, selectPracticalSyncLog, selectSyncProblems, selectTheoryAttemptRef,
 } from '../data/sync-log-repository';
 import { requestSync, syncEnabled, type SyncResult } from '../data/ttdt-sync-client';
+import { problemHelp, type SyncProblem } from '../domain/sync-problems';
 import { withClassNames, type ExamSyncLogEntry, type PracticalSyncLogEntry, type SyncStatus } from '../domain/sync-log';
 
 export type { SyncResult };
@@ -37,19 +38,34 @@ export function listPracticalSyncLog(filters?: { status?: SyncStatus }): Promise
   return selectPracticalSyncLog(filters?.status);
 }
 
+const retryMessage = (result: SyncResult): string =>
+  result.code ? `Chưa gửi được. ${problemHelp(result.code).reason}` : result.message ?? 'Đồng bộ thất bại.';
+
 /** Retries a theory sync from the log page; returns the message to show. */
 export async function retryTheorySync(attemptId: string): Promise<{ success: boolean; message: string }> {
   const ref = await selectTheoryAttemptRef(attemptId);
   if (!ref.attempt) return { success: false, message: 'Không tìm thấy bài làm.' };
   if (!ref.exam) return { success: false, message: 'Không tìm thấy đề thi.' };
   const result = await syncAttemptToTtdt({ id: attemptId });
-  return result.success ? { success: true, message: 'Đồng bộ thành công.' } : { success: false, message: result.message ?? 'Đồng bộ thất bại.' };
+  return result.success ? { success: true, message: 'Đồng bộ thành công.' } : { success: false, message: retryMessage(result) };
 }
 
 export async function retryPracticalSync(practicalAttemptId: string): Promise<{ success: boolean; message: string }> {
   if (!(await practicalAttemptExists(practicalAttemptId))) return { success: false, message: 'Không tìm thấy bài làm thực hành.' };
   const result = await syncPracticalAttemptToTtdt(practicalAttemptId);
-  return result.success ? { success: true, message: 'Đồng bộ thành công.' } : { success: false, message: result.message ?? 'Đồng bộ thất bại.' };
+  return result.success ? { success: true, message: 'Đồng bộ thành công.' } : { success: false, message: retryMessage(result) };
 }
 
-export const waitingSyncCount = (): Promise<number> => countWaitingSyncJobs();
+export const syncQueueCounts = () => countSyncQueue();
+
+export const listSyncProblems = (): Promise<SyncProblem[]> => selectSyncProblems();
+
+/** Sends a listed grade again; the server checks the attempt and who is asking. */
+export async function resendSyncProblem(problem: Pick<SyncProblem, 'source' | 'attempt_id'>): Promise<{ success: boolean; message: string }> {
+  const result = await (problem.source === 'theory' ? syncAttemptToTtdt({ id: problem.attempt_id }) : syncPracticalAttemptToTtdt(problem.attempt_id));
+  return { success: result.success, message: result.success ? '' : retryMessage(result) };
+}
+
+export async function dismissSyncProblem(id: string, reason: string): Promise<void> {
+  if (!(await dismissSyncJob(id, reason))) throw new Error('Bài này đã được xử lý ở nơi khác. Danh sách đã tải lại.');
+}

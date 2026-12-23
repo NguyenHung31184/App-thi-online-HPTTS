@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  isTtdtSyncConfigured, listExamSyncLog, waitingSyncCount, listPracticalSyncLog, retryPracticalSync, retryTheorySync,
+  dismissSyncProblem, isTtdtSyncConfigured, listExamSyncLog, listSyncProblems, resendSyncProblem, syncQueueCounts, listPracticalSyncLog, retryPracticalSync, retryTheorySync,
 } from '../application/ttdt-sync';
 import type { SyncStatus } from '../domain/sync-log';
 
@@ -8,12 +8,17 @@ export const syncLogKeys = {
   all: ['integrations', 'sync-log'] as const,
   theory: (status?: SyncStatus) => [...syncLogKeys.all, 'theory', status ?? 'all'] as const,
   practical: (status?: SyncStatus) => [...syncLogKeys.all, 'practical', status ?? 'all'] as const,
-  waiting: () => [...syncLogKeys.all, 'waiting'] as const,
+  queue: () => [...syncLogKeys.all, 'queue'] as const,
+  problems: () => [...syncLogKeys.all, 'problems'] as const,
 };
 
-/** Grades still waiting for TTDT; checked every minute, like the worker runs. */
-export function useWaitingSyncCount(enabled: boolean) {
-  return useQuery({ queryKey: syncLogKeys.waiting(), queryFn: waitingSyncCount, enabled, refetchInterval: 60_000 });
+/** Grades not yet in TTDT; checked every minute, like the worker runs. */
+export function useSyncQueueCounts() {
+  return useQuery({ queryKey: syncLogKeys.queue(), queryFn: syncQueueCounts, refetchInterval: 60_000 });
+}
+
+export function useSyncProblems(enabled: boolean) {
+  return useQuery({ queryKey: syncLogKeys.problems(), queryFn: listSyncProblems, enabled, staleTime: 0, refetchInterval: 60_000 });
 }
 
 export const useTtdtSyncConfigured = (): boolean => isTtdtSyncConfigured();
@@ -37,6 +42,19 @@ export function useRetrySync() {
   return useMutation({
     mutationFn: ({ source, attemptId }: { source: 'theory' | 'practical'; attemptId: string }) =>
       source === 'theory' ? retryTheorySync(attemptId) : retryPracticalSync(attemptId),
-    onSuccess: (result) => { if (result.success) void invalidate(); },
+    onSuccess: () => { void invalidate(); },
+  });
+}
+
+export function useResendSyncProblem() {
+  const invalidate = useInvalidateLogs();
+  return useMutation({ mutationFn: resendSyncProblem, onSettled: () => { void invalidate(); } });
+}
+
+export function useDismissSyncProblem() {
+  const invalidate = useInvalidateLogs();
+  return useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) => dismissSyncProblem(id, reason),
+    onSettled: () => { void invalidate(); },
   });
 }

@@ -1,14 +1,28 @@
 import { useMemo, useState } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import { failedCounts, type ExamSyncLogEntry } from '../../domain/sync-log';
 import { explainTheorySyncError } from '../../domain/sync-errors';
 import { usePracticalSyncLog, useRetrySync, useTheorySyncLog, useTtdtSyncConfigured } from '../../queries/use-sync-log';
 import { ResponseModal } from './ResponseModal';
+import { SyncProblemList } from './SyncProblemList';
 import { PracticalSyncTable, TheorySyncTable } from './SyncLogTables';
 
 type Tab = 'theory' | 'practical';
 
-/** TTDT grade sync log: retry failed rows, read the server response, help for theory errors. */
+/** Grades that need a person first; the full send log below is for admins. */
 export default function SyncLogPage() {
+  const isAdmin = useOutletContext<{ isAdmin?: boolean } | null>()?.isAdmin === true;
+  return (
+    <div>
+      <h1 className="text-xl font-semibold text-slate-800 mb-4">Gửi điểm về sổ điểm</h1>
+      <SyncProblemList isAdmin={isAdmin} />
+      {isAdmin && <SendLog />}
+    </div>
+  );
+}
+
+/** Every delivery attempt: retry failed rows, read the server response, help for theory errors. */
+function SendLog() {
   const [tab, setTab] = useState<Tab>('theory');
   const [filterFailed, setFilterFailed] = useState(false);
   const [message, setMessage] = useState('');
@@ -48,7 +62,7 @@ export default function SyncLogPage() {
   if (!configured) {
     return (
       <div>
-        <h1 className="text-xl font-semibold text-slate-800 mb-4">Nhật ký đồng bộ TTDT</h1>
+        <h2 className="text-lg font-semibold text-slate-800 mb-4">Nhật ký gửi</h2>
         <p className="text-amber-600">Chưa bật đồng bộ TTDT. Kiểm tra VITE_TTDT_SYNC_ENABLED và cấu hình máy chủ.</p>
       </div>
     );
@@ -71,8 +85,8 @@ export default function SyncLogPage() {
     <div>
       <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
         <div>
-          <h1 className="text-xl font-semibold text-slate-800">Nhật ký đồng bộ TTDT</h1>
-          <p className="text-slate-600 text-sm mt-1">Theo dõi log đồng bộ và thử lại các bản ghi lỗi. Chỉ Admin có quyền thao tác.</p>
+          <h2 className="text-lg font-semibold text-slate-800">Nhật ký gửi</h2>
+          <p className="text-slate-600 text-sm mt-1">Mọi lần gửi, kể cả lần lỗi đã được gửi lại sau đó. Chỉ quản trị thấy phần này.</p>
         </div>
         <div className="flex items-center gap-2">
           <label className="flex items-center gap-2 text-sm text-slate-700 bg-white border border-slate-200 rounded-full px-3 py-2">

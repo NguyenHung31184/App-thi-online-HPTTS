@@ -4,6 +4,15 @@ Mỗi dòng = 1 điểm khôi phục. Thêm entry MỚI Ở ĐẦU.
 
 ---
 
+## 2026-12-23 — Gửi điểm: dừng khi cần người xử lý (migration `20261223090000`, CHƯA áp production)
+
+- Thứ tự phát hành: migration → Edge Function `receive-exam-results` (repo app quản lý) → code App thi. Code mới gọi
+  `finish_exam_sync_job_v2` nên không được lên trước migration.
+- Lùi code: `git revert` commit; code cũ chạy được với database mới. Việc đang `blocked` thì đưa về chờ:
+  `UPDATE exam_sync_jobs SET status='pending', attempts=0, next_attempt_at=now() WHERE status='blocked';`
+- Lùi database: gỡ trigger `requeue_exam_sync_after_reopen`, chạy lại hai hàm claim/finish trong
+  `20260929092000_exam_sync_outbox.sql`; cột mới để lại cũng không ảnh hưởng.
+
 ## 2026-11-05 — Xác nhận đọc Quy chế trước lần thi đầu (không có migration ở repo này)
 
 - Database: migration `20261105100000` ở repo app quản lý (đã áp 05/11); cách lùi database ghi ở `docs/ROLLBACK.md` repo đó.

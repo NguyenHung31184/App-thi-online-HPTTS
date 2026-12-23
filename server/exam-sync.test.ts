@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import maintenance from '../api/exam-maintenance';
-import { deliverGrade, processSyncJob, type SyncJob } from './exam-sync';
+import { deliverGrade, processSyncJob, type DeliveryError, type SyncJob } from './exam-sync';
 
 const config = { url: 'https://ttdt.example/grades', apiKey: 'test-key' };
 const job: SyncJob = { id: 'job', source: 'theory', attempt_id: 'attempt', lease_token: 'lease' };
@@ -49,10 +49,10 @@ describe('TTDT delivery', () => {
   it('logs a timeout and releases the job for retry instead of losing it', async () => {
     const { admin,log,update,rpc } = fakeDatabase();
     vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new Error('timeout')));
-    expect(await processSyncJob(admin,job,config)).toEqual({ success:false,message:'timeout' });
+    expect(await processSyncJob(admin,job,config)).toEqual({ success:false,blocked:false,message:'timeout' });
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ status:'failed',response:'timeout',attempt_id:'attempt' }));
     expect(update).not.toHaveBeenCalled();
-    expect(rpc).toHaveBeenCalledWith('finish_exam_sync_job',expect.objectContaining({p_success:false,p_error:'timeout',p_lease_token:'lease'}));
+    expect(rpc).toHaveBeenCalledWith('finish_exam_sync_job_v2',expect.objectContaining({p_outcome:'retry',p_error_code:null,p_error:'timeout',p_lease_token:'lease'}));
   });
   it('records success only after TTDT acknowledges the server-built score', async () => {
     const { admin,log,rpc } = fakeDatabase();
@@ -61,7 +61,7 @@ describe('TTDT delivery', () => {
     expect((await processSyncJob(admin,job,config)).success).toBe(true);
     expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({final_exam_score:8,student_id:'student-code'});
     expect(log).toHaveBeenCalledWith(expect.objectContaining({status:'success'}));
-    expect(rpc).toHaveBeenCalledWith('finish_exam_sync_job',expect.objectContaining({p_success:true}));
+    expect(rpc).toHaveBeenCalledWith('finish_exam_sync_job_v2',expect.objectContaining({p_outcome:'success'}));
   });
   it('sends a field-graded practical total on 10 under the TTDT student id', async () => {
     const { admin } = fakeDatabase();
@@ -82,6 +82,48 @@ describe('TTDT delivery', () => {
     rpc.mockResolvedValue({data:false,error:null});
     vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response('{"success":true}')));
     await expect(processSyncJob(admin,job,config)).rejects.toThrow('hết hiệu lực');
+  });
+});
+
+describe('when to stop sending', () => {
+  const deliver = (status: number, body: string) =>
+    deliverGrade(config,{},vi.fn<typeof fetch>().mockResolvedValue(new Response(body,{status}))).then(() => 'accepted',(error: DeliveryError) => error.blockedCode);
+  // Bodies copied from the management API (apps/api, contract N3 v2) and the receive-exam-results function.
+  it.each(['recorded','replaced','duplicate','exempt'])('accepts the management API answer %s', async (status) => {
+    expect(await deliver(200,JSON.stringify({ status,entryId:'e',classId:'c' }))).toBe('accepted');
+  });
+  it.each([
+    [409,'{"code":"GRADES_LOCKED","message":"Sổ điểm của lớp này đã chốt nên không nhận thêm điểm."}','GRADES_LOCKED'],
+    [409,'{"success":false,"code":"GRADES_LOCKED","error":"Ghi điểm thất bại"}','GRADES_LOCKED'],
+    [404,'{"code":"EXAM_STUDENT_NOT_IN_CLASS","message":"Học viên không có trong lớp này"}','EXAM_STUDENT_NOT_IN_CLASS'],
+    [400,'{"success":false,"error":"module_id là bắt buộc"}','REFUSED'],
+  ])('stops on a refusal a person must resolve (%i %s)', async (status,body,code) => { expect(await deliver(status,body)).toBe(code); });
+  it.each([
+    [404,'{"code":"NOT_FOUND","message":"Requested function was not found"}'],
+    [404,'{"code":"ROUTE_NOT_FOUND","message":"Không có API này."}'],
+    [401,'{"success":false,"error":"Unauthorized: Invalid API Key"}'],
+    [503,'{"code":"EXAM_APP_NOT_CONFIGURED"}'],
+    [500,'{"success":false,"error":"Lỗi tra cứu"}'],
+    [429,'{"code":"RATE_LIMITED"}'],
+    [502,'<html>Bad gateway</html>'],
+    [200,'null'],
+  ])('keeps retrying what may recover by itself (%i %s)', async (status,body) => { expect(await deliver(status,body)).toBeNull(); });
+  it('reports a closed grade book as blocked and a lost connection as retry', async () => {
+    const { admin,rpc } = fakeDatabase();
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(new Response('{"code":"GRADES_LOCKED"}',{status:409})).mockRejectedValueOnce(new Error('timeout')));
+    expect(await processSyncJob(admin,job,config)).toMatchObject({ success:false,blocked:true });
+    expect(rpc).toHaveBeenLastCalledWith('finish_exam_sync_job_v2',expect.objectContaining({ p_outcome:'blocked',p_error_code:'GRADES_LOCKED' }));
+    expect(await processSyncJob(admin,job,config)).toMatchObject({ success:false,blocked:false });
+    expect(rpc).toHaveBeenLastCalledWith('finish_exam_sync_job_v2',expect.objectContaining({ p_outcome:'retry',p_error_code:null }));
+  });
+  it('stops when the attempt has no class or student, but waits for one being graded again', async () => {
+    vi.stubGlobal('fetch',vi.fn());
+    const unmapped = fakeDatabase({ profiles: { student_id:null } });
+    await processSyncJob(unmapped.admin,job,config);
+    expect(unmapped.rpc).toHaveBeenCalledWith('finish_exam_sync_job_v2',expect.objectContaining({ p_outcome:'blocked',p_error_code:'MAPPING_MISSING' }));
+    const regrading = fakeDatabase({ practical_attempts: { id:'field',status:'grading' } });
+    await processSyncJob(regrading.admin,{ ...job,source:'practical',attempt_id:'field' },config);
+    expect(regrading.rpc).toHaveBeenCalledWith('finish_exam_sync_job_v2',expect.objectContaining({ p_outcome:'retry' }));
   });
 });
 

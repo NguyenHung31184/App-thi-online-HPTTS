@@ -5,14 +5,27 @@ export interface SyncJob { id: string; source: 'theory' | 'practical'; attempt_i
 export interface SyncConfig { url: string; apiKey: string }
 export class SyncError extends Error {
   status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  /** Set when a retry cannot help until a person corrects the data. */
+  blockedCode: string | null;
+  constructor(status: number, message: string, blockedCode: string | null = null) { super(message); this.status = status; this.blockedCode = blockedCode; }
 }
+
+/** A delivery TTDT did not accept. `blockedCode` set: stop sending until a person acts; null: retry later. */
+export class DeliveryError extends Error {
+  blockedCode: string | null;
+  constructor(message: string, blockedCode: string | null = null) { super(message); this.blockedCode = blockedCode; }
+}
+
+// The management API answers `status`; the Edge Function answers `success: true`. Both mean the grade was handled.
+const ACCEPTED = new Set(['recorded', 'replaced', 'duplicate', 'exempt']);
+const REFUSED = new Set(['EXAM_RESULT_INVALID', 'VALIDATION_FAILED', 'EXAM_STUDENT_NOT_IN_CLASS', 'MODULE_NOT_IN_PROGRAM', 'GRADES_LOCKED', 'CLASS_ARCHIVED']);
+const REFUSED_STATUS = new Set([400, 404, 409, 422]);
 
 export async function prepareSync(admin: SupabaseClient, source: 'theory' | 'practical', attemptId: string) {
   const table = source === 'theory' ? 'attempts' : 'practical_attempts';
   const { data: attempt, error } = await admin.from(table).select('*').eq('id', attemptId).maybeSingle();
   if (error) throw new Error(error.message);
-  if (!attempt) throw new SyncError(404, 'Không tìm thấy bài làm.');
+  if (!attempt) throw new SyncError(404, 'Không tìm thấy bài làm.', 'ATTEMPT_NOT_FOUND');
   if (attempt.status !== (source === 'theory' ? 'completed' : 'graded')) throw new SyncError(409, 'Bài thi chưa chấm xong.');
   const { data: profile, error: profileError } = attempt.user_id
     ? await admin.from('profiles').select('student_id').eq('id', attempt.user_id).maybeSingle()
@@ -45,9 +58,9 @@ export async function prepareSync(admin: SupabaseClient, source: 'theory' | 'pra
     moduleId = template.module_id; classId = session.class_id;
     passScore = Number(template.pass_score ?? 70);
   }
-  if (!trial && (!moduleId || !classId || !studentId)) throw new SyncError(422, 'Thiếu mã mô-đun, lớp hoặc học viên để đồng bộ TTDT.');
+  if (!trial && (!moduleId || !classId || !studentId)) throw new SyncError(422, 'Thiếu mã mô-đun, lớp hoặc học viên để đồng bộ TTDT.', 'MAPPING_MISSING');
   const score = Number(source === 'theory' ? attempt.score ?? 0 : attempt.total_score ?? 0);
-  if (!Number.isFinite(score)) throw new SyncError(422, 'Điểm thi không hợp lệ.');
+  if (!Number.isFinite(score)) throw new SyncError(422, 'Điểm thi không hợp lệ.', 'SCORE_INVALID');
   const disqualified = Boolean(source === 'theory' ? attempt.disqualified : attempt.is_disqualified);
   return {
     table, ownerId: String(attempt.user_id ?? ''), trial,
@@ -73,15 +86,19 @@ export async function deliverGrade(config: SyncConfig, payload: unknown, send: t
     body: JSON.stringify(payload), signal: AbortSignal.timeout(20_000),
   });
   const text = await response.text();
-  let body: { success?: boolean };
-  try { body = JSON.parse(text) as { success?: boolean }; }
-  catch { throw new Error(`TTDT trả dữ liệu không hợp lệ (HTTP ${response.status}).`); }
-  if (!response.ok || body?.success !== true) throw new Error(`TTDT HTTP ${response.status}: ${text.slice(0, 500)}`);
+  let body: { success?: boolean; status?: string; code?: string } | null;
+  try { body = JSON.parse(text) as typeof body; }
+  catch { throw new DeliveryError(`TTDT trả dữ liệu không hợp lệ (HTTP ${response.status}).`); }
+  if (response.ok && (body?.success === true || ACCEPTED.has(body?.status ?? ''))) return;
+  // A missing route or function also answers 404, so only a refusal TTDT itself worded stops the job.
+  const refused = REFUSED_STATUS.has(response.status) && (body?.success === false || REFUSED.has(body?.code ?? ''));
+  throw new DeliveryError(`TTDT HTTP ${response.status}: ${text.slice(0, 500)}`, refused ? body?.code ?? 'REFUSED' : null);
 }
 
 export async function processSyncJob(admin: SupabaseClient, job: SyncJob, config: SyncConfig) {
   let prepared: Awaited<ReturnType<typeof prepareSync>> | undefined;
   let failure: string | null = null;
+  let blockedCode: string | null = null;
   try {
     prepared = await prepareSync(admin, job.source, job.attempt_id);
     if (!prepared.trial) {
@@ -89,7 +106,10 @@ export async function processSyncJob(admin: SupabaseClient, job: SyncJob, config
       const { error } = await admin.from(prepared.table).update({ synced_to_ttdt_at: new Date().toISOString() }).eq('id', job.attempt_id);
       if (error) throw new Error(error.message);
     }
-  } catch (error) { failure = error instanceof Error ? error.message : 'Không thể đồng bộ TTDT.'; }
+  } catch (error) {
+    failure = error instanceof Error ? error.message : 'Không thể đồng bộ TTDT.';
+    if (error instanceof SyncError || error instanceof DeliveryError) blockedCode = error.blockedCode;
+  }
   const logTable = job.source === 'theory' ? 'exam_sync_log' : 'practical_sync_log';
   const fallbackLog = job.source === 'theory' ? { attempt_id: job.attempt_id } : { practical_attempt_id: job.attempt_id };
   const { error: logError } = await admin.from(logTable).insert({
@@ -97,10 +117,11 @@ export async function processSyncJob(admin: SupabaseClient, job: SyncJob, config
     status: failure ? 'failed' : 'success', response: failure ?? 'TTDT đã nhận điểm.',
   });
   if (logError) failure ??= `Không ghi được nhật ký: ${logError.message}`;
-  const { data: finished, error } = await admin.rpc('finish_exam_sync_job', {
-    p_id: job.id, p_lease_token: job.lease_token, p_success: failure === null, p_error: failure,
+  const { data: finished, error } = await admin.rpc('finish_exam_sync_job_v2', {
+    p_id: job.id, p_lease_token: job.lease_token, p_error: failure, p_error_code: blockedCode,
+    p_outcome: failure === null ? 'success' : blockedCode ? 'blocked' : 'retry',
   });
   if (error) throw new Error(error.message);
   if (!finished) throw new Error('Phiên xử lý đồng bộ đã hết hiệu lực.');
-  return { success: failure === null, message: failure ?? undefined };
+  return { success: failure === null, blocked: blockedCode !== null, message: failure ?? undefined };
 }

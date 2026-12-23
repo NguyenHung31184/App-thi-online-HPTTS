@@ -2,6 +2,8 @@ import { createClient } from '@supabase/supabase-js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { prepareSync, processSyncJob, SyncError, type SyncJob } from '../server/exam-sync.js';
 
+const BLOCKED_FOR_STUDENT = 'Nhà trường đang xử lý việc ghi điểm vào sổ.';
+
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   if (req.method !== 'POST') { res.status(405).json({ success: false, message: 'Method not allowed' }); return; }
   const url = process.env.SUPABASE_URL;
@@ -35,18 +37,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       source, attempt_id: attemptId, target_key: prepared.targetKey, completed_at: prepared.completedAt,
     }, { onConflict: 'source,attempt_id', ignoreDuplicates: true });
     if (enqueueError) throw new Error(enqueueError.message);
+    // Staff press "Thử lại" after fixing the cause; a student's page only sends what is already due.
+    if (staff) {
+      const { error: requeueError } = await admin.rpc('requeue_exam_sync_job', { p_source: source, p_attempt_id: attemptId });
+      if (requeueError) throw new Error(requeueError.message);
+    }
     const { data: jobs, error } = await admin.rpc('claim_exam_sync_job', { p_source: source, p_attempt_id: attemptId });
     if (error) throw new Error(error.message);
     const job = (jobs as SyncJob[] | null)?.[0];
     if (!job) {
       const { data: existing, error: existingError } = await admin.from('exam_sync_jobs').select('status').eq('source', source).eq('attempt_id', attemptId).single();
       if (existingError) throw new Error(existingError.message);
+      if (existing.status === 'blocked') { res.status(409).json({ success: false, message: BLOCKED_FOR_STUDENT }); return; }
       const success = existing.status === 'success' || existing.status === 'superseded';
       res.status(success ? 200 : 202).json({ success, message: success ? 'Điểm đã được đồng bộ hoặc đã có kết quả mới hơn.' : 'Điểm đang chờ đồng bộ tự động.' });
       return;
     }
     const result = await processSyncJob(admin, job, config);
-    res.status(result.success ? 200 : 502).json(result);
+    res.status(result.success ? 200 : result.blocked ? 409 : 502).json(result.success || staff ? result : { success: false, message: result.blocked ? BLOCKED_FOR_STUDENT : 'Điểm đang chờ đồng bộ tự động.' });
   } catch (error) {
     res.status(error instanceof SyncError ? error.status : 500).json({ success: false, message: error instanceof Error ? error.message : 'Không thể đồng bộ TTDT.' });
   }

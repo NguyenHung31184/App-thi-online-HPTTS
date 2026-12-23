@@ -85,6 +85,10 @@ beforeAll(async () => {
   await db.exec('ALTER TABLE classes ADD code text');
   await db.exec(await migration('20261006090000_exam_trash_keep_real_results.sql'));
   await db.exec(await migration('20261006151544_exam_audit_fixes.sql'));
+  await db.exec(`CREATE TABLE class_grade_locks(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),class_id text NOT NULL,unlocked_at timestamptz);
+    CREATE FUNCTION is_class_grades_locked(p_class_id text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $$
+      SELECT EXISTS (SELECT 1 FROM class_grade_locks WHERE class_id=p_class_id AND unlocked_at IS NULL) $$;`);
+  await db.exec(await migration('20261223090000_exam_sync_blocked.sql'));
   await sql('INSERT INTO profiles VALUES($1,$1,\'student\',NULL),($2,$2,\'student\',NULL),($3,NULL,\'teacher\',\'teacher\')',[student,other,teacher]);
   await sql("INSERT INTO profiles(id,role,account_kind) VALUES($1,'admin','staff')",[staff]);
   await sql("INSERT INTO classes VALUES($1,'Lớp thử')",[classId]);
@@ -305,6 +309,84 @@ describe('durable sync queue', () => {
     const [t] = await sql<{config:unknown;is_deleted:boolean;pass_score:string}>('SELECT config,is_deleted,pass_score FROM practical_exam_templates WHERE id=$1',[exam]);
     expect(t).toEqual({config:{},is_deleted:false,pass_score:'70'});
     await expect(sql("UPDATE practical_exam_templates SET config='[]'::jsonb WHERE id=$1",[exam])).rejects.toThrow('check constraint');
+  });
+  describe('blocked deliveries', () => {
+    type Job = { id:string;lease_token:string };
+    const state = async () => (await sql('SELECT status,attempts,error_code,blocked_at IS NOT NULL blocked FROM exam_sync_jobs'))[0];
+    const finish = (job: Job,outcome: string,code: string | null = null) =>
+      sql('SELECT finish_exam_sync_job_v2($1,$2,$3,$4,$5)',[job.id,job.lease_token,outcome,'reason',code]);
+    async function claimed(closed: boolean) {
+      const id = await attempt(); await finalize(id); await db.exec('RESET ROLE');
+      if (closed) await sql('INSERT INTO class_grade_locks(class_id) VALUES($1)',[classId]);
+      return { id,job:(await sql<Job>('SELECT * FROM claim_exam_sync_job()'))[0] };
+    }
+    const makeDue = () => sql("UPDATE exam_sync_jobs SET next_attempt_at=now()-interval '1 second'");
+
+    it('stops at the first refusal and sends again by itself once the grade book is reopened', async () => {
+      const { job } = await claimed(true);
+      await finish(job,'blocked','GRADES_LOCKED');
+      expect(await state()).toEqual({ status:'blocked',attempts:1,error_code:'GRADES_LOCKED',blocked:true });
+      await makeDue();
+      expect(await sql('SELECT * FROM claim_exam_sync_job()')).toEqual([]);
+      await sql('UPDATE class_grade_locks SET unlocked_at=now()');
+      const [again] = await sql<Job>('SELECT * FROM claim_exam_sync_job()');
+      await finish(again,'success');
+      expect(await state()).toEqual({ status:'success',attempts:1,error_code:null,blocked:false });
+    });
+    it('does not send another class or another kind of refusal when a grade book is reopened', async () => {
+      const { job } = await claimed(true);
+      await sql("INSERT INTO class_grade_locks(class_id) VALUES('other-class')");
+      await finish(job,'blocked','GRADES_LOCKED');
+      await sql("UPDATE class_grade_locks SET unlocked_at=now() WHERE class_id='other-class'");
+      expect((await state()).status).toBe('blocked');
+      await sql("UPDATE exam_sync_jobs SET error_code='EXAM_STUDENT_NOT_IN_CLASS'");
+      await sql('UPDATE class_grade_locks SET unlocked_at=now() WHERE class_id=$1',[classId]);
+      expect((await state()).status).toBe('blocked');
+    });
+    it('retries when the grade book was reopened while the refusal was on its way back', async () => {
+      const { job } = await claimed(false);
+      await finish(job,'blocked','GRADES_LOCKED');
+      expect((await state()).status).toBe('pending');
+    });
+    it('gives up on temporary errors at attempt 75, also for code that calls the old function', async () => {
+      const { job } = await claimed(false);
+      await sql('UPDATE exam_sync_jobs SET attempts=74');
+      await sql('SELECT finish_exam_sync_job($1,$2,false,$3)',[job.id,job.lease_token,'timeout']);
+      expect((await state()).status).toBe('pending');
+      await makeDue();
+      const [last] = await sql<Job>('SELECT * FROM claim_exam_sync_job()');
+      await sql('SELECT finish_exam_sync_job($1,$2,false,$3)',[last.id,last.lease_token,'timeout']);
+      expect(await state()).toEqual({ status:'blocked',attempts:75,error_code:'RETRY_LIMIT',blocked:true });
+    });
+    it('blocks a job whose worker keeps dying', async () => {
+      await claimed(false);
+      await sql("UPDATE exam_sync_jobs SET attempts=75,lease_until=now()-interval '1 second'");
+      expect(await sql('SELECT * FROM claim_exam_sync_job()')).toEqual([]);
+      expect(await state()).toMatchObject({ status:'blocked',error_code:'RETRY_LIMIT' });
+    });
+    it('sends again from zero on request, but never a delivered grade', async () => {
+      const { id,job } = await claimed(false);
+      await finish(job,'blocked','REFUSED');
+      expect((await sql("SELECT requeue_exam_sync_job('theory',$1) ok",[id]))[0].ok).toBe(true);
+      expect(await state()).toEqual({ status:'pending',attempts:0,error_code:null,blocked:false });
+      const [again] = await sql<Job>('SELECT * FROM claim_exam_sync_job()');
+      await finish(again,'success');
+      expect((await sql("SELECT requeue_exam_sync_job('theory',$1) ok",[id]))[0].ok).toBe(false);
+    });
+    it('drops a blocked grade once a newer one was delivered', async () => {
+      const { job } = await claimed(false);
+      await finish(job,'blocked','REFUSED');
+      await sql("INSERT INTO exam_sync_jobs(source,attempt_id,target_key,completed_at,status) SELECT source,$1,target_key,completed_at+interval '1 second','success' FROM exam_sync_jobs",[other]);
+      await sql('SELECT * FROM claim_exam_sync_job()');
+      expect((await sql('SELECT status FROM exam_sync_jobs WHERE id=$1',[job.id]))[0].status).toBe('superseded');
+    });
+    it('is not callable by signed-in users', async () => {
+      await login(teacher);
+      await db.exec('SAVEPOINT denied');
+      await expect(sql("SELECT requeue_exam_sync_job('theory',$1)",[other])).rejects.toThrow('permission denied');
+      await db.exec('ROLLBACK TO denied');
+      await expect(sql("SELECT finish_exam_sync_job_v2($1,$1,'success')",[other])).rejects.toThrow('permission denied');
+    });
   });
   it('does not expose claims to student callers', async () => {
     await login(student);

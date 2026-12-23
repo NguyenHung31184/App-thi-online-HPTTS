@@ -4,6 +4,14 @@ Mỗi dòng = 1 điểm khôi phục. Thêm entry MỚI Ở ĐẦU.
 
 ---
 
+## 2026-12-23 — Gửi điểm: sửa điểm bài đã gửi thì gửi lại (migration `20261223170000`, CHƯA áp production)
+
+- Cần `20261223090000` và `20261223140000` trước. Không đổi code app; áp trước hay sau khi phát hành code đều được.
+- Điểm hoặc trạng thái loại thi của bài đã gửi thay đổi thì việc gửi về `pending` và xóa dấu đã gửi. Bài đã có lần thi mới hơn được gửi thì không gửi đè.
+- Bài không có việc trong `exam_sync_jobs` (379 bài lý thuyết gửi trước khi có hàng đợi, đếm 23/12) không được tự gửi lại.
+- Lùi: gỡ hai trigger là đủ, phần còn lại để nguyên không ảnh hưởng:
+  `DROP TRIGGER resend_changed_theory_grade ON attempts; DROP TRIGGER resend_changed_practical_grade ON practical_attempts;`
+
 ## 2026-12-23 — Gửi điểm, Lát 2: danh sách "Cần xử lý"
 
 **Migration:** `20261223140000_exam_sync_problem_list.sql`, cần `20261223090000_exam_sync_blocked.sql` trước. Phải áp TRƯỚC khi phát hành code: code mới gọi `requeue_exam_sync_job` có thêm tham số và `list_exam_sync_problems`.

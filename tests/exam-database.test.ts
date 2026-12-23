@@ -75,6 +75,7 @@ beforeAll(async () => {
     ALTER TABLE profiles ADD account_kind text;
     ALTER TABLE exams ADD deleted_at timestamptz;
     ALTER TABLE practical_exam_sessions ADD mode text NOT NULL DEFAULT 'student_upload';
+    ALTER TABLE practical_attempts ADD is_disqualified boolean DEFAULT false;
     CREATE FUNCTION is_staff() RETURNS boolean LANGUAGE sql SECURITY DEFINER AS $$ SELECT EXISTS (SELECT 1 FROM profiles WHERE id=auth.uid() AND account_kind='staff') $$;`);
   await db.exec(await migration('20261003120000_practical_session_unique_live.sql'));
   const p0 = await migration('20260920100000_p0_secure_exam_attempts.sql');
@@ -93,6 +94,7 @@ beforeAll(async () => {
     CREATE TABLE IF NOT EXISTS students(id text PRIMARY KEY,student_code text,name text);
     CREATE TABLE IF NOT EXISTS modules(id text PRIMARY KEY,name text);`);
   await db.exec(await migration('20261223140000_exam_sync_problem_list.sql'));
+  await db.exec(await migration('20261223170000_exam_sync_resend_changed_grade.sql'));
   await sql('INSERT INTO profiles VALUES($1,$1,\'student\',NULL),($2,$2,\'student\',NULL),($3,NULL,\'teacher\',\'teacher\')',[student,other,teacher]);
   await sql("INSERT INTO profiles(id,role,account_kind) VALUES($1,'admin','staff')",[staff]);
   await sql("INSERT INTO classes VALUES($1,'Lớp thử')",[classId]);
@@ -433,6 +435,94 @@ describe('durable sync queue', () => {
       await expect(sql("SELECT requeue_exam_sync_job('theory',$1)",[other])).rejects.toThrow('permission denied');
       await db.exec('ROLLBACK TO denied');
       await expect(sql("SELECT finish_exam_sync_job_v2($1,$1,'success')",[other])).rejects.toThrow('permission denied');
+    });
+  });
+  describe('grades changed after delivery', () => {
+    type Job = { id:string;lease_token:string;attempt_id:string };
+    const claim = async () => (await sql<Job>('SELECT * FROM claim_exam_sync_job()'))[0];
+    const finish = (job: Job,outcome = 'success',code: string | null = null) =>
+      sql('SELECT finish_exam_sync_job_v2($1,$2,$3,$4,$5)',[job.id,job.lease_token,outcome,'reason',code]);
+    const jobOf = async (id: string) => (await sql<{status:string;attempts:number;error_code:string | null}>(
+      'SELECT status,attempts,error_code FROM exam_sync_jobs WHERE attempt_id=$1',[id]))[0];
+    const markSent = (table: string,id: string) => sql(`UPDATE ${table} SET synced_to_ttdt_at=now() WHERE id=$1`,[id]);
+    const sentMark = async (table: string,id: string) => (await sql<{at:unknown}>(`SELECT synced_to_ttdt_at at FROM ${table} WHERE id=$1`,[id]))[0].at;
+    async function theorySent() {
+      const id = await attempt(); await finalize(id); await db.exec('RESET ROLE');
+      const job = await claim(); await markSent('attempts',id); await finish(job);
+      expect((await jobOf(id)).status).toBe('success');
+      return id;
+    }
+    async function practicalSent() {
+      const [a] = await sql<{id:string}>("INSERT INTO practical_attempts(session_id,student_id,status,total_score,graded_at) VALUES($1,'ttdt-student','graded',80,now()) RETURNING id",[sessionId]);
+      const job = await claim(); await markSent('practical_attempts',a.id); await finish(job);
+      expect((await jobOf(a.id)).status).toBe('success');
+      return a.id;
+    }
+
+    it.each([['score','score=0.5'],['disqualification','disqualified=true']])('sends a theory grade again after its %s changes', async (_,change) => {
+      const id = await theorySent();
+      await sql(`UPDATE attempts SET ${change} WHERE id=$1`,[id]);
+      expect(await jobOf(id)).toEqual({status:'pending',attempts:0,error_code:null});
+      expect(await sentMark('attempts',id)).toBeNull();
+      expect((await claim()).attempt_id).toBe(id);
+    });
+    it('sends a practical grade again after a teacher reopens and grades it, or edits the total', async () => {
+      const id = await practicalSent();
+      await login(teacher);
+      await sql("UPDATE practical_attempts SET status='grading' WHERE id=$1",[id]);
+      await db.exec('RESET ROLE');
+      expect((await jobOf(id)).status).toBe('success');
+      await login(teacher);
+      await sql("UPDATE practical_attempts SET status='graded',total_score=60 WHERE id=$1",[id]);
+      await db.exec('RESET ROLE');
+      expect((await jobOf(id)).status).toBe('pending');
+      expect(await sentMark('practical_attempts',id)).toBeNull();
+      const again = await claim(); await markSent('practical_attempts',id); await finish(again);
+      await sql('UPDATE practical_attempts SET total_score=70 WHERE id=$1',[id]);
+      expect((await jobOf(id)).status).toBe('pending');
+    });
+    it('does not send again when the grade stays the same', async () => {
+      const id = await theorySent();
+      await sql('UPDATE attempts SET score=score,status=status,updated_at=now() WHERE id=$1',[id]);
+      expect((await jobOf(id)).status).toBe('success');
+      expect(await sentMark('attempts',id)).not.toBeNull();
+    });
+    it('does not let an older attempt overwrite a newer delivered one', async () => {
+      const id = await practicalSent();
+      await sql("INSERT INTO exam_sync_jobs(source,attempt_id,target_key,completed_at,status) SELECT source,$1,target_key,completed_at+interval '1 second','success' FROM exam_sync_jobs",[other]);
+      await sql('UPDATE practical_attempts SET total_score=60 WHERE id=$1',[id]);
+      expect((await jobOf(id)).status).toBe('success');
+      expect(await claim()).toBeUndefined();
+    });
+    it.each([['success',null],['blocked','GRADES_LOCKED'],['retry',null]])('sends once more when the grade changes during a delivery that ends in %s', async (outcome,code) => {
+      const id = await attempt(); await finalize(id); await db.exec('RESET ROLE');
+      if (code) await sql('INSERT INTO class_grade_locks(class_id) VALUES($1)',[classId]);
+      const first = await claim();
+      await sql('UPDATE attempts SET score=0.5 WHERE id=$1',[id]);
+      expect(await claim()).toBeUndefined();
+      await markSent('attempts',id); await finish(first,outcome,code);
+      expect(await jobOf(id)).toEqual({status:'pending',attempts:0,error_code:null});
+      expect(await sentMark('attempts',id)).toBeNull();
+      const second = await claim(); await finish(second);
+      expect((await jobOf(id)).status).toBe('success');
+    });
+    it('waits under "needs a person" when the grade book is closed, then goes out on reopening', async () => {
+      const id = await practicalSent();
+      await sql('INSERT INTO class_grade_locks(class_id) VALUES($1)',[classId]);
+      await sql('UPDATE practical_attempts SET total_score=60 WHERE id=$1',[id]);
+      await finish(await claim(),'blocked','GRADES_LOCKED');
+      expect(await jobOf(id)).toMatchObject({status:'blocked',error_code:'GRADES_LOCKED'});
+      await sql('UPDATE class_grade_locks SET unlocked_at=now()');
+      expect((await claim()).attempt_id).toBe(id);
+    });
+    it('keeps a grade an admin dropped, and never queues a trial', async () => {
+      const id = await practicalSent();
+      await sql("UPDATE exam_sync_jobs SET status='cancelled' WHERE attempt_id=$1",[id]);
+      await sql('UPDATE practical_attempts SET total_score=60 WHERE id=$1',[id]);
+      expect((await jobOf(id)).status).toBe('cancelled');
+      const trial = await attempt(false,true); await finalize(trial); await db.exec('RESET ROLE');
+      await sql('UPDATE attempts SET score=0.5 WHERE id=$1',[trial]);
+      expect(await jobOf(trial)).toBeUndefined();
     });
   });
   it('does not expose claims to student callers', async () => {

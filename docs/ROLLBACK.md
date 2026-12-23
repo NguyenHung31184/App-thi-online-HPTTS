@@ -4,6 +4,12 @@ Mỗi dòng = 1 điểm khôi phục. Thêm entry MỚI Ở ĐẦU.
 
 ---
 
+## 2026-12-23 — Khóa quyền gọi hàm tính điểm cũ `recompute_attempt_score` (migration `20261223190000`, CHƯA áp production)
+
+- Hàm cộng theo `auto_earned` và bảng `questions` cũ nên ra điểm sai với đề lấy từ ngân hàng câu hỏi. Không màn nào gọi.
+  Áp cùng lúc hoặc trước `20261223170000`. Không đổi code app.
+- Lùi: `GRANT EXECUTE ON FUNCTION public.recompute_attempt_score(uuid) TO authenticated;`
+
 ## 2026-12-23 — Gửi điểm: sửa điểm bài đã gửi thì gửi lại (migration `20261223170000`, CHƯA áp production)
 
 - Cần `20261223090000` và `20261223140000` trước. Không đổi code app; áp trước hay sau khi phát hành code đều được.

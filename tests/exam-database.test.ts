@@ -95,6 +95,9 @@ beforeAll(async () => {
     CREATE TABLE IF NOT EXISTS modules(id text PRIMARY KEY,name text);`);
   await db.exec(await migration('20261223140000_exam_sync_problem_list.sql'));
   await db.exec(await migration('20261223170000_exam_sync_resend_changed_grade.sql'));
+  const legacy = await migration('006_essay_recompute.sql');
+  await db.exec(legacy.slice(legacy.indexOf('CREATE OR REPLACE FUNCTION recompute_attempt_score(')));
+  await db.exec(await migration('20261223190000_lock_legacy_score_recompute.sql'));
   await sql('INSERT INTO profiles VALUES($1,$1,\'student\',NULL),($2,$2,\'student\',NULL),($3,NULL,\'teacher\',\'teacher\')',[student,other,teacher]);
   await sql("INSERT INTO profiles(id,role,account_kind) VALUES($1,'admin','staff')",[staff]);
   await sql("INSERT INTO classes VALUES($1,'Lớp thử')",[classId]);
@@ -524,6 +527,10 @@ describe('durable sync queue', () => {
       await sql('UPDATE attempts SET score=0.5 WHERE id=$1',[trial]);
       expect(await jobOf(trial)).toBeUndefined();
     });
+  });
+  it.each([['teacher',teacher],['admin',staff],['student',student]])('does not let a %s run the legacy score recompute', async (_,id) => {
+    await login(id);
+    await expect(sql('SELECT recompute_attempt_score($1)',[question])).rejects.toThrow('permission denied');
   });
   it('does not expose claims to student callers', async () => {
     await login(student);

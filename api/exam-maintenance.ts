@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { processSyncJob, type SyncJob } from '../server/exam-sync.js';
+import { gradeTarget, processSyncJob, type SyncJob } from '../server/exam-sync.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   res.setHeader('Cache-Control', 'no-store');
@@ -12,8 +12,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   if (!secret || actual.length !== expected.length || !timingSafeEqual(actual, expected)) { res.status(401).end(); return; }
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const config = { url: process.env.TTDT_RECEIVE_GRADES_URL ?? '', apiKey: process.env.TTDT_API_KEY ?? '' };
-  if (!url || !key || !config.url || !config.apiKey) { res.status(503).json({ error: 'Missing server configuration' }); return; }
+  const config = gradeTarget();
+  if (!url || !key || !config) { res.status(503).json({ error: 'Missing server configuration' }); return; }
   const admin = createClient(url, key, { auth: { persistSession: false } });
   try {
     const { data: finalized, error } = await admin.rpc('finalize_expired_exam_attempts', { p_limit: 50 });

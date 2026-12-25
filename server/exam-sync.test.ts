@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import maintenance from '../api/exam-maintenance';
-import { deliverGrade, processSyncJob, type DeliveryError, type SyncJob } from './exam-sync';
+import { deliverGrade, gradeTarget, processSyncJob, type DeliveryError, type SyncJob } from './exam-sync';
 
 const config = { url: 'https://ttdt.example/grades', apiKey: 'test-key' };
 const job: SyncJob = { id: 'job', source: 'theory', attempt_id: 'attempt', lease_token: 'lease' };
@@ -82,6 +82,35 @@ describe('TTDT delivery', () => {
     rpc.mockResolvedValue({data:false,error:null});
     vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response('{"success":true}')));
     await expect(processSyncJob(admin,job,config)).rejects.toThrow('hết hiệu lực');
+  });
+});
+
+describe('where grades are sent', () => {
+  const old = { TTDT_RECEIVE_GRADES_URL:'https://old.example/receive-exam-results',TTDT_API_KEY:'old-key' };
+  const oldTarget = { url:'https://old.example/receive-exam-results',apiKey:'old-key' };
+  it('keeps the Edge Function until the management API is configured', () => {
+    expect(gradeTarget(old)).toEqual(oldTarget);
+    expect(gradeTarget({ ...old,QUANLY_API_URL:' ',QUANLY_API_KEY:'new-key' })).toEqual(oldTarget);
+    expect(gradeTarget({ TTDT_RECEIVE_GRADES_URL:old.TTDT_RECEIVE_GRADES_URL })).toBeNull();
+  });
+  it('sends to the management API with its own key', () => {
+    expect(gradeTarget({ ...old,QUANLY_API_URL:'https://quanly.example/',QUANLY_API_KEY:' new-key ' }))
+      .toEqual({ url:'https://quanly.example/api/v1/integrations/exam-app/results',apiKey:'new-key' });
+    expect(gradeTarget({ QUANLY_API_URL:'http://127.0.0.1:3300',QUANLY_API_KEY:'k' })?.url).toBe('http://127.0.0.1:3300/api/v1/integrations/exam-app/results');
+  });
+  it.each([
+    { QUANLY_API_URL:'https://quanly.example' },
+    { QUANLY_API_URL:'http://quanly.example',QUANLY_API_KEY:'new-key' },
+    { QUANLY_API_URL:'quanly.example',QUANLY_API_KEY:'new-key' },
+  ])('refuses a wrong API configuration instead of using the old target (%o)', (env) => { expect(gradeTarget({ ...old,...env })).toBeNull(); });
+  it('uses the API target in the scheduled run', async () => {
+    vi.stubEnv('CRON_SECRET','s'); vi.stubEnv('SUPABASE_URL','https://db.example'); vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','service');
+    vi.stubEnv('TTDT_RECEIVE_GRADES_URL',old.TTDT_RECEIVE_GRADES_URL); vi.stubEnv('TTDT_API_KEY',old.TTDT_API_KEY);
+    vi.stubEnv('QUANLY_API_URL','https://quanly.example'); vi.stubEnv('QUANLY_API_KEY','');
+    const response = { setHeader:vi.fn(),status:vi.fn(),json:vi.fn(),end:vi.fn() };
+    response.status.mockReturnValue(response);
+    await maintenance({method:'GET',headers:{authorization:'Bearer s'}} as VercelRequest,response as unknown as VercelResponse);
+    expect(response.status).toHaveBeenCalledWith(503);
   });
 });
 

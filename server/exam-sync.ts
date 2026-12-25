@@ -16,6 +16,21 @@ export class DeliveryError extends Error {
   constructor(message: string, blockedCode: string | null = null) { super(message); this.blockedCode = blockedCode; }
 }
 
+/**
+ * Where grades go. QUANLY_API_URL set: the management API (contract N3 v2) with its own key. Unset: the Edge Function, as before.
+ * TTDT_API_KEY is also the CCCD check's key, so the two keys stay separate. A half-set or unsafe API configuration returns
+ * null instead of falling back: the two targets keep grades in different tables.
+ */
+export function gradeTarget(env: Record<string, string | undefined> = process.env): SyncConfig | null {
+  const base = env.QUANLY_API_URL?.trim().replace(/\/+$/, '');
+  if (!base) return env.TTDT_RECEIVE_GRADES_URL && env.TTDT_API_KEY ? { url: env.TTDT_RECEIVE_GRADES_URL, apiKey: env.TTDT_API_KEY } : null;
+  const apiKey = env.QUANLY_API_KEY?.trim();
+  if (!apiKey || !URL.canParse(base)) return null;
+  const { protocol, hostname } = new URL(base);
+  if (protocol !== 'https:' && hostname !== 'localhost' && hostname !== '127.0.0.1') return null;
+  return { url: `${base}/api/v1/integrations/exam-app/results`, apiKey };
+}
+
 // The management API answers `status`; the Edge Function answers `success: true`. Both mean the grade was handled.
 const ACCEPTED = new Set(['recorded', 'replaced', 'duplicate', 'exempt']);
 const REFUSED = new Set(['EXAM_RESULT_INVALID', 'VALIDATION_FAILED', 'EXAM_STUDENT_NOT_IN_CLASS', 'MODULE_NOT_IN_PROGRAM', 'GRADES_LOCKED', 'CLASS_ARCHIVED']);

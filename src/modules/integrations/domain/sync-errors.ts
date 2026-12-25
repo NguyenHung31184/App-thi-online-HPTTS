@@ -35,7 +35,7 @@ export function explainTheorySyncError(response: string | null | undefined): str
       'Lỗi xác thực API TTDT (401 / JWT / authorization).',
       '',
       '1. Mở file .env của HPTTS Learn & Exam.',
-      '2. Kiểm tra TTDT_RECEIVE_GRADES_URL và TTDT_API_KEY trong cấu hình máy chủ Vercel.',
+      '2. Kiểm tra QUANLY_API_URL và QUANLY_API_KEY (nếu đã chuyển sang API mới), hoặc TTDT_RECEIVE_GRADES_URL và TTDT_API_KEY, trong cấu hình máy chủ Vercel.',
       '3. Kiểm tra SUPABASE_SERVICE_ROLE_KEY chỉ được đặt trong biến môi trường máy chủ.',
       '4. Deploy lại sau khi cập nhật cấu hình, rồi bấm "Thử lại".',
     ].join('\n');

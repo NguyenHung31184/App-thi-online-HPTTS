@@ -135,6 +135,8 @@ VITE_TTDT_SYNC_ENABLED        # Enable the TTDT sync entry point
 SUPABASE_URL                  # Server-side Supabase project URL
 SUPABASE_SERVICE_ROLE_KEY     # Server-only key for P0 API routes
 TTDT_RECEIVE_GRADES_URL       # Server-only TTDT result endpoint
+QUANLY_API_URL                # Server-only management API base; set with QUANLY_API_KEY to send grades there instead
+QUANLY_API_KEY                # Server-only key for the management API (its EXAM_APP_API_KEY)
 TTDT_VERIFY_CCCD_URL          # Server-only TTDT CCCD endpoint
 TTDT_API_KEY                  # Server-only TTDT API key
 ```

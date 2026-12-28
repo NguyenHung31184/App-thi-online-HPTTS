@@ -33,7 +33,7 @@ export function gradeTarget(env: Record<string, string | undefined> = process.en
 
 // The management API answers `status`; the Edge Function answers `success: true`. Both mean the grade was handled.
 const ACCEPTED = new Set(['recorded', 'replaced', 'duplicate', 'exempt']);
-const REFUSED = new Set(['EXAM_RESULT_INVALID', 'VALIDATION_FAILED', 'EXAM_STUDENT_NOT_IN_CLASS', 'MODULE_NOT_IN_PROGRAM', 'GRADES_LOCKED', 'CLASS_ARCHIVED']);
+const REFUSED = new Set(['EXAM_RESULT_INVALID', 'VALIDATION_FAILED', 'EXAM_STUDENT_NOT_IN_CLASS', 'MODULE_NOT_IN_PROGRAM', 'GRADES_LOCKED', 'CLASS_ARCHIVED', 'FINAL_LIMIT', 'FINAL_EXISTS', 'APPEAL_GRADE']);
 const REFUSED_STATUS = new Set([400, 404, 409, 422]);
 
 export async function prepareSync(admin: SupabaseClient, source: 'theory' | 'practical', attemptId: string) {

@@ -124,6 +124,9 @@ describe('when to stop sending', () => {
   it.each([
     [409,'{"code":"GRADES_LOCKED","message":"Sổ điểm của lớp này đã chốt nên không nhận thêm điểm."}','GRADES_LOCKED'],
     [409,'{"success":false,"code":"GRADES_LOCKED","error":"Ghi điểm thất bại"}','GRADES_LOCKED'],
+    [409,'{"code":"FINAL_LIMIT","message":"Học viên đã dự thi đủ 3 lần mô đun này nên không nhận thêm bài thi."}','FINAL_LIMIT'],
+    [409,'{"code":"APPEAL_GRADE","message":"Bài thi này đã phúc khảo, điểm hội đồng duyệt được giữ."}','APPEAL_GRADE'],
+    [409,'{"code":"FINAL_EXISTS","message":"Học viên đã đạt mô đun này nên không nhận thêm bài thi."}','FINAL_EXISTS'],
     [404,'{"code":"EXAM_STUDENT_NOT_IN_CLASS","message":"Học viên không có trong lớp này"}','EXAM_STUDENT_NOT_IN_CLASS'],
     [400,'{"success":false,"error":"module_id là bắt buộc"}','REFUSED'],
   ])('stops on a refusal a person must resolve (%i %s)', async (status,body,code) => { expect(await deliver(status,body)).toBe(code); });

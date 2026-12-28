@@ -9,6 +9,7 @@ describe('grades that need a person', () => {
   });
   it('says what to do, also for a code it does not know', () => {
     expect(problemHelp('GRADES_LOCKED').fix).toContain('mở lại sổ điểm');
+    for (const code of ['FINAL_LIMIT', 'FINAL_EXISTS', 'APPEAL_GRADE']) expect(problemHelp(code).fix).toContain('Bỏ, không gửi');
     expect(problemHelp('SCORE_INVALID')).toEqual(problemHelp('EXAM_RESULT_INVALID'));
     for (const code of [null, 'REFUSED', 'constructor']) expect(problemHelp(code).fix).toContain('Gửi lại');
   });

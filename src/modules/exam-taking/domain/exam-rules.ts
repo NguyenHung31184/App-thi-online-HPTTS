@@ -7,6 +7,8 @@ export interface ExamRulesInput {
   passThreshold?: number | null;
   maxAttempts?: number | null;
   isTrial?: boolean;
+  /** Sittings of this module already used, over every window of the class. */
+  moduleSitting?: { used: number; limit: number } | null;
 }
 
 export interface ExamRuleFact {
@@ -29,6 +31,9 @@ export function examRuleFacts(input: ExamRulesInput): ExamRuleFact[] {
   }
   if (input.isTrial) facts.push({ label: 'Loại kỳ thi', value: 'Thi thử' });
   else if (input.maxAttempts) facts.push({ label: 'Số lượt thi', value: `tối đa ${input.maxAttempts} lượt` });
+  if (!input.isTrial && input.moduleSitting) {
+    facts.push({ label: 'Đã dự thi mô đun này', value: `${input.moduleSitting.used}/${input.moduleSitting.limit} lần` });
+  }
   return facts;
 }
 
@@ -39,6 +44,9 @@ export function examRuleSections(input: ExamRulesInput): ExamRuleSection[] {
     : input.maxAttempts
       ? `Mỗi lần vào thi tính là một lượt. Kỳ thi này cho tối đa ${input.maxAttempts} lượt.`
       : 'Mỗi lần vào thi tính là một lượt.';
+  const moduleLimit = !input.isTrial && input.moduleSitting
+    ? [`Mỗi mô đun được dự thi tối đa ${input.moduleSitting.limit} lần, đếm chung mọi kỳ thi. Vào thi rồi bỏ dở cũng tính một lần.`]
+    : [];
   return [
     {
       title: 'Trước khi bắt đầu',
@@ -46,6 +54,7 @@ export function examRuleSections(input: ExamRulesInput): ExamRuleSection[] {
         'Thời gian làm bài tính từ lúc bạn chụp xong ảnh khuôn mặt. Bạn có tối đa 5 phút để chụp ảnh; quá 5 phút thì đồng hồ tự chạy.',
         'Đồng hồ đã chạy thì không dừng lại, kể cả khi bạn rời trang hoặc mất mạng.',
         attempts,
+        ...moduleLimit,
         'Bạn phải cho phép dùng camera và chụp ảnh khuôn mặt thì mới thấy câu hỏi.',
         'Kiểm tra pin và mạng. Đóng các ứng dụng khác trên thiết bị.',
       ],

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../identity-access/public';
 import { ExamCard } from '../../../shared/ui/ExamCard';
-import { useAvailableTheoryWindows, useExamForRules, useStartTheoryAttempt } from '../queries/use-theory-attempt';
+import { useAvailableTheoryWindows, useExamForRules, useMyModuleSitting, useStartTheoryAttempt } from '../queries/use-theory-attempt';
 import { ExamRules } from './intro/ExamRules';
 import { preloadProctoring } from '../queries/session-actions';
 import { currentInAppBrowser } from '../../../platform/browser/in-app-browser';
@@ -25,6 +25,8 @@ export default function AvailableTheoryExamsPage() {
   // A window that draws one of several exams has no single exam to describe before the attempt starts.
   const rulesExamId = rulesWindow && !(rulesWindow.exam_ids?.length) ? rulesWindow.exam_id : null;
   const rulesExam = useExamForRules(rulesExamId).data ?? null;
+
+  const moduleSitting = useMyModuleSitting(rulesWindowId).data ?? null;
 
   // The student reads the rules while the monitoring models download, instead of waiting inside the exam.
   useEffect(() => { if (rulesWindowId) preloadProctoring(); }, [rulesWindowId]);
@@ -77,6 +79,7 @@ export default function AvailableTheoryExamsPage() {
           passThreshold: rulesExam?.pass_threshold,
           maxAttempts: rulesWindow.max_attempts,
           isTrial: rulesWindow.is_trial,
+          moduleSitting,
         }}
         confirmed={rulesConfirmed}
         onConfirmedChange={setRulesConfirmed}

@@ -98,6 +98,19 @@ beforeAll(async () => {
   const legacy = await migration('006_essay_recompute.sql');
   await db.exec(legacy.slice(legacy.indexOf('CREATE OR REPLACE FUNCTION recompute_attempt_score(')));
   await db.exec(await migration('20261223190000_lock_legacy_score_recompute.sql'));
+  // The management app's grade book, reduced to what the module exam limit reads (its migrations 202612121000 … 202612281900).
+  await db.exec(`ALTER TABLE enrollments ADD id text DEFAULT gen_random_uuid()::text;
+    CREATE TABLE grade_entries(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),enrollment_id text,module_id text,kind text,score numeric(3,1),source text,
+      source_ref text,recorded_at timestamptz DEFAULT clock_timestamp(),voided_at timestamptz,voided_by uuid,voided_by_name text,void_reason text,
+      supersedes_legacy boolean NOT NULL DEFAULT false);
+    CREATE TABLE grade_details(enrollment_id text,module_id text,regular_score numeric,midterm_score numeric,final_exam_score numeric,
+      practical_exam_score numeric,is_deleted boolean DEFAULT false);
+    CREATE TABLE complaint_appeals(old_entry_id uuid,new_entry_id uuid);
+    CREATE FUNCTION final_exam_limit() RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 3 $$;
+    CREATE FUNCTION final_exam_count(p_enrollment_id text,p_module_id text) RETURNS integer LANGUAGE sql STABLE AS $$
+      SELECT count(*)::integer FROM grade_entries WHERE enrollment_id=p_enrollment_id AND module_id=p_module_id AND kind='final' AND voided_at IS NULL $$;
+    CREATE FUNCTION grade_entry_attempt_at(p_entry uuid) RETURNS timestamptz LANGUAGE sql STABLE AS $$ SELECT recorded_at FROM grade_entries WHERE id=p_entry $$;`);
+  await db.exec(await migration('20261230160000_module_exam_limit.sql'));
   await sql('INSERT INTO profiles VALUES($1,$1,\'student\',NULL),($2,$2,\'student\',NULL),($3,NULL,\'teacher\',\'teacher\')',[student,other,teacher]);
   await sql("INSERT INTO profiles(id,role,account_kind) VALUES($1,'admin','staff')",[staff]);
   await sql("INSERT INTO classes VALUES($1,'Lớp thử')",[classId]);
@@ -751,5 +764,198 @@ describe('exam trash (TTDT app)', () => {
     await sql('UPDATE exam_windows SET is_deleted=true WHERE id=$1', [windowId]);
     await login(staff);
     expect((await sql<{ n: number }>("SELECT exam_trash_hard_delete('exam_window',$1) n", [windowId]))[0].n).toBe(1);
+  });
+});
+
+describe('module exam limit over every window of a class', () => {
+  const academic = '00000000-0000-0000-0000-000000000005';
+  const window2 = '20000000-0000-0000-0000-000000000002';
+  const reason = 'Mất mạng cả phòng thi lúc 9 giờ';
+  let enrollment = '';
+
+  beforeEach(async () => {
+    await sql(`UPDATE exams SET locked_at=now(), blueprint='[{"count":1,"topic":"*","difficulty":"*"}]' WHERE id=$1`, [exam]);
+    await sql('UPDATE question_bank SET module_id=$2 WHERE id=$1', [question, moduleId]);
+    await sql('UPDATE exam_windows SET max_attempts=0 WHERE id=$1', [windowId]);
+    await sql("INSERT INTO exam_windows(id,exam_id,class_id,start_at,end_at,access_code,max_attempts) VALUES($1,$2,$3,0,9999999999999,'123',0)", [window2, exam, classId]);
+    await sql("INSERT INTO profiles(id,role,exam_role,account_kind,name) VALUES($1,'academic_affairs','teacher','staff','Cô Giáo vụ')", [academic]);
+    enrollment = (await sql<{ id: string }>('SELECT id FROM enrollments WHERE student_id=$1', [student]))[0].id;
+  });
+
+  const enter = async (id = windowId) => {
+    await login(student);
+    return (await sql<{ id: string }>("SELECT (start_exam_attempt($1,'123')).id id", [id]))[0].id;
+  };
+  const sit = async (id = windowId) => { const a = await enter(id); await finalize(a, 'B'); return a; };
+  const refuses = async (run: () => Promise<unknown>, message: string) => {
+    await db.exec('SAVEPOINT refused');
+    await expect(run()).rejects.toThrow(message);
+    await db.exec('ROLLBACK TO SAVEPOINT refused');
+  };
+  const admin = async <T,>(query: string, params: unknown[] = []) => { await db.exec('RESET ROLE'); return sql<T>(query, params); };
+  const voidAs = async (who: string, id: string, why = reason, source = 'theory') => {
+    await login(who);
+    return sql('SELECT void_exam_attempt($1,$2,$3)', [source, id, why]);
+  };
+  const score = (kind: string, value: number, extra: { source?: string; ref?: string } = {}) => admin(
+    'INSERT INTO grade_entries(enrollment_id,module_id,kind,score,source,source_ref) VALUES($1,$2,$3,$4,$5,$6)',
+    [enrollment, moduleId, kind, value, extra.source ?? 'manual', extra.ref ?? null]);
+  const early = async (n: number) => {
+    for (let i = 0; i < n; i += 1) await admin(`INSERT INTO attempts(user_id,exam_id,window_id,started_at,question_ids,status)
+      VALUES($1,$2,$3,(extract(epoch from now() - interval '30 days')*1000)::bigint,ARRAY[$4::uuid],'completed')`, [student, exam, windowId, question]);
+  };
+
+  it('refuses the fourth sitting even when it is in another window, and also in an unlimited one', async () => {
+    await sit(); await sit(window2); await sit();
+    await refuses(() => enter(window2), 'module_exam_limit_reached');
+    await refuses(() => enter(), 'module_exam_limit_reached');
+  });
+
+  it('counts an abandoned sitting, but lets the student back into the open one', async () => {
+    await sit(); await sit();
+    const open = await enter();
+    expect(await enter()).toBe(open);
+    await refuses(() => enter(window2), 'module_exam_limit_reached');
+  });
+
+  it('leaves trials alone, both as sittings and at the door', async () => {
+    await admin('UPDATE exam_windows SET is_trial=true WHERE id=$1', [window2]);
+    for (let i = 0; i < 4; i += 1) await sit(window2);
+    await sit(); await sit(); await sit();
+    await refuses(() => enter(), 'module_exam_limit_reached');
+    expect(await enter(window2)).toBeTruthy();
+  });
+
+  it('counts all sittings before the rule started as one', async () => {
+    await early(5);
+    await sit(); await sit();
+    await refuses(() => enter(), 'module_exam_limit_reached');
+  });
+
+  it('adds finals typed into the grade book from paper', async () => {
+    await score('final', 3, { ref: 'BB-01' });
+    await sit(); await sit();
+    await refuses(() => enter(), 'module_exam_limit_reached');
+  });
+
+  // Worked by hand: tests (6 + 2×6)/3 = 6.0; 6.0×0.4 + final×0.6.
+  // 4.3 → 4.98 → 5.0 passes; 4.2 → 4.92 → 4.9 does not. With tests at 10, a final of 0.9 is under the 1.0 floor whatever the average.
+  it.each([[6, 4.3, true], [6, 4.2, false], [10, 1.6, true], [10, 0.9, false]])('tests at %s and final %s: passed is %s', async (tests, final, passed) => {
+    await score('regular', tests); await score('periodic', tests); await score('final', final);
+    if (passed) await refuses(() => enter(), 'module_already_passed');
+    else expect(await enter()).toBeTruthy();
+  });
+
+  it('uses the latest final, and needs both kinds of tests before it calls a module passed', async () => {
+    await score('regular', 8); await score('final', 9);
+    expect(await enter()).toBeTruthy();
+    await score('periodic', 8); await score('final', 2);
+    await admin("UPDATE attempts SET status='completed'");
+    await refuses(async () => { await enter(); throw new Error('entered'); }, 'module_exam_limit_reached');
+    await admin("UPDATE grade_entries SET voided_at=now() WHERE score=2");
+    await refuses(() => enter(), 'module_already_passed');
+  });
+
+  it('lets Giáo vụ void a broken sitting, which gives the sitting back and stops its grade', async () => {
+    const broken = await sit(); await sit(); await sit();
+    await refuses(() => enter(), 'module_exam_limit_reached');
+    await voidAs(academic, broken);
+    expect(await admin('SELECT status FROM exam_sync_jobs WHERE attempt_id=$1', [broken])).toEqual([{ status: 'cancelled' }]);
+    await login(academic);
+    expect(await sql('SELECT used,max_sittings,passed,may_void,void_reason,voided_by_name FROM get_attempt_sitting($1,$2)', ['theory', broken]))
+      .toEqual([{ used: 2, max_sittings: 3, passed: false, may_void: false, void_reason: reason, voided_by_name: 'Cô Giáo vụ' }]);
+    expect(await enter()).toBeTruthy();
+  });
+
+  it('gives the window its attempt back too', async () => {
+    await admin('UPDATE exam_windows SET max_attempts=1 WHERE id=$1', [windowId]);
+    const broken = await sit();
+    await refuses(() => enter(), 'attempt_limit_reached');
+    await voidAs(academic, broken);
+    expect(await enter()).toBeTruthy();
+  });
+
+  it('voids the grade already in the book, and refuses while the book is closed', async () => {
+    const broken = await sit();
+    await score('final', 0, { source: 'exam_app', ref: broken });
+    await admin("UPDATE exam_sync_jobs SET status='success' WHERE attempt_id=$1", [broken]);
+    await admin('UPDATE attempts SET synced_to_ttdt_at=now() WHERE id=$1', [broken]);
+    await admin('INSERT INTO class_grade_locks(class_id) VALUES($1)', [classId]);
+    await refuses(() => voidAs(academic, broken), 'Sổ điểm của lớp đã chốt');
+    await admin('UPDATE class_grade_locks SET unlocked_at=now()');
+    await voidAs(academic, broken);
+    expect(await admin('SELECT voided_at IS NOT NULL AS voided,voided_by,void_reason FROM grade_entries WHERE source_ref=$1', [broken])).toEqual([{ voided: true, voided_by: academic, void_reason: `Bỏ lượt thi: ${reason}` }]);
+    expect(await admin('SELECT synced_to_ttdt_at FROM attempts WHERE id=$1', [broken])).toEqual([{ synced_to_ttdt_at: null }]);
+  });
+
+  it('refuses to void what it cannot undo safely', async () => {
+    const id = await enter();
+    await refuses(() => voidAs(academic, id), 'Bài đang làm');
+    await login(student); await finalize(id, 'B');
+    await refuses(() => voidAs(academic, id, 'hỏng máy'), 'từ 10 đến 180');
+    for (const who of [student, teacher]) await refuses(() => voidAs(who, id), 'Chỉ Giáo vụ và quản trị');
+    await admin("UPDATE exam_sync_jobs SET status='processing',lease_until=now()+interval '1 minute' WHERE attempt_id=$1", [id]);
+    await refuses(() => voidAs(academic, id), 'đang được gửi');
+    await admin("UPDATE exam_sync_jobs SET status='success',lease_until=NULL WHERE attempt_id=$1", [id]);
+    await admin('UPDATE attempts SET synced_to_ttdt_at=now() WHERE id=$1', [id]);
+    await refuses(() => voidAs(academic, id), 'sổ điểm cũ');
+    await score('final', 3, { source: 'exam_app', ref: id });
+    await admin('INSERT INTO complaint_appeals(old_entry_id) SELECT id FROM grade_entries WHERE source_ref=$1', [id]);
+    await refuses(() => voidAs(academic, id), 'phúc khảo');
+    await early(1);
+    const [old] = await admin<{ id: string }>('SELECT id FROM attempts WHERE id<>$1', [id]);
+    await refuses(() => voidAs(academic, old.id), 'tính chung một lần');
+  });
+
+  it('keeps a voided attempt out of regrading and sending', async () => {
+    const id = await sit();
+    await voidAs(academic, id);
+    await db.exec('RESET ROLE');
+    await refuses(() => sql('UPDATE attempts SET score=1 WHERE id=$1', [id]), 'không chấm lại được');
+    await refuses(() => sql("SELECT requeue_exam_sync_job('theory',$1,true)", [id]), 'không gửi điểm');
+    await refuses(() => voidAs(academic, id), 'đã bỏ trước đó');
+  });
+
+  it('applies to practical sittings, except students not allowed to start', async () => {
+    const start = async (status = 'grading') => (await admin<{ id: string }>(
+      'INSERT INTO practical_attempts(session_id,student_id,status) VALUES($1,$2,$3) RETURNING id', [sessionId, student, status]))[0].id;
+    const waiting = await start('not_eligible');
+    const first = await start(); await start(); await start();
+    await refuses(() => start(), 'đã dự thi đủ 3 lần');
+    await refuses(() => admin("UPDATE practical_attempts SET status='grading' WHERE id=$1", [waiting]), 'đã dự thi đủ 3 lần');
+    await refuses(() => voidAs(academic, first, reason, 'practical'), 'Chỉ bỏ được lượt thi lý thuyết');
+    await login(academic);
+    expect(await sql('SELECT used,may_void FROM get_attempt_sitting($1,$2)', ['practical', first])).toEqual([{ used: 3, may_void: false }]);
+  });
+
+  it('does not count a sitting twice when the old path writes its grade to grade_details', async () => {
+    await sit();
+    await admin('INSERT INTO grade_details(enrollment_id,module_id,final_exam_score) VALUES($1,$2,3)', [enrollment, moduleId]);
+    await login(student);
+    expect(await sql('SELECT used FROM get_my_module_sitting($1)', [windowId])).toEqual([{ used: 1 }]);
+  });
+
+  it('counts a final that was in the old grade book before the rule as one sitting', async () => {
+    await admin('INSERT INTO exam_private.module_finals_before_limit VALUES($1,$2)', [enrollment, moduleId]);
+    await sit(); await sit();
+    await refuses(() => enter(), 'module_exam_limit_reached');
+  });
+
+  it('voids a sitting whose grade was already cancelled in the grade book', async () => {
+    const id = await sit();
+    await score('final', 0, { source: 'exam_app', ref: id });
+    await admin('UPDATE grade_entries SET voided_at=now() WHERE source_ref=$1', [id]);
+    await admin('UPDATE attempts SET synced_to_ttdt_at=now() WHERE id=$1', [id]);
+    await voidAs(academic, id);
+    await login(student);
+    expect(await sql('SELECT used FROM get_my_module_sitting($1)', [windowId])).toEqual([{ used: 0 }]);
+  });
+
+  it('tells a student their own count and hides everything else', async () => {
+    await sit();
+    expect(await sql('SELECT * FROM get_my_module_sitting($1)', [windowId])).toEqual([{ used: 1, max_sittings: 3, passed: false }]);
+    await refuses(() => sql("SELECT * FROM get_attempt_sitting('theory',$1)", [question]), 'Chỉ nhân viên');
+    await refuses(() => sql('SELECT exam_private.module_sitting_count($1,$2,$3)', [student, classId, moduleId]), 'permission denied');
+    await refuses(() => sql("INSERT INTO exam_attempt_voids(source,attempt_id,reason,voided_by) VALUES('theory',$1,$2,$3)", [question, reason, student]), 'permission denied');
   });
 });

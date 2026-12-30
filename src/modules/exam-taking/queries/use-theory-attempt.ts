@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getExam } from '../../exam-management/public';
-import { listAvailableTheoryWindows, recordTheoryAttemptAuditEvent, startTheoryAttempt } from '../application/manage-theory-attempt';
+import { getMyModuleSitting, listAvailableTheoryWindows, recordTheoryAttemptAuditEvent, startTheoryAttempt } from '../application/manage-theory-attempt';
 import { examTakingKeys } from './keys';
 
 export function useAvailableTheoryWindows() {
@@ -13,6 +13,16 @@ export function useExamForRules(examId: string | null) {
     queryKey: examTakingKeys.examRules(examId ?? ''),
     queryFn: () => getExam(examId ?? ''),
     enabled: Boolean(examId),
+  });
+}
+
+/** Shown on the rules screen only; the server decides again when the attempt starts, so a failed load does not block. */
+export function useMyModuleSitting(windowId: string | null) {
+  return useQuery({
+    queryKey: examTakingKeys.moduleSitting(windowId ?? ''),
+    queryFn: () => getMyModuleSitting(windowId ?? ''),
+    enabled: Boolean(windowId),
+    staleTime: 0,
   });
 }
 

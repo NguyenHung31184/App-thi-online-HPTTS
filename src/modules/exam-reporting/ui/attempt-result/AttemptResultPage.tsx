@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { attemptScore, formatAttemptDuration } from '../../domain/attempt-review';
 import { useAttemptResult } from '../../queries/use-exam-reporting';
+import { AttemptSittingPanel } from '../AttemptSittingPanel';
 import { QuestionReviewList } from './QuestionReviewList';
 import { downloadResultPdf } from './result-pdf';
 
@@ -134,6 +135,8 @@ export default function AttemptResultPage() {
             )}
           </div>
         </div>
+
+        <AttemptSittingPanel source="theory" attemptId={attempt.id} />
 
         <div className="flex flex-wrap gap-3 print:hidden">
           <button

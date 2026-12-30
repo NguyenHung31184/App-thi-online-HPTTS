@@ -10,6 +10,9 @@ const START_ATTEMPT_MESSAGES: Record<string, string> = {
   access_code_rate_limited:
     'Bạn đã nhập sai mã truy cập 5 lần nên bị tạm khóa 10 phút. Báo giám thị để được mở khóa và đọc lại mã của kỳ thi này.',
   attempt_limit_reached: 'Bạn đã dùng hết số lần thi của kỳ thi này.',
+  module_already_passed: 'Bạn đã đạt mô đun này nên không phải thi lại.',
+  module_exam_limit_reached:
+    'Bạn đã dự thi đủ số lần cho phép của mô đun này (đếm chung mọi kỳ thi, tính cả lượt bỏ dở). Lượt nào hỏng do mất mạng hoặc hỏng máy thì báo Giáo vụ để bỏ lượt đó; còn lại phải học lại mô đun.',
   exam_not_available: 'Đề thi không còn sẵn sàng. Báo giám thị.',
   exam_not_locked: 'Đề thi chưa được khóa để thi. Báo giám thị.',
   exam_no_module: 'Đề thi chưa gắn mô-đun. Báo giám thị.',

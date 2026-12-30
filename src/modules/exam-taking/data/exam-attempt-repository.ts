@@ -58,6 +58,14 @@ export async function startTheoryAttempt(windowId: string, accessCode: string): 
   return attempt;
 }
 
+/** Sittings of the window's module the caller has used; null for a trial. */
+export async function fetchMyModuleSitting(windowId: string): Promise<{ used: number; limit: number } | null> {
+  const { data, error } = await supabase.rpc('get_my_module_sitting', { p_window_id: windowId });
+  if (error) throw new Error(error.message);
+  const row = (data as { used: number; max_sittings: number }[] | null)?.[0];
+  return row ? { used: Number(row.used), limit: Number(row.max_sittings) } : null;
+}
+
 /** Asks the server to start the working time; returns the deadline it now enforces (epoch ms). */
 export async function beginExamClock(attemptId: string): Promise<number> {
   const { data, error } = await supabase.rpc('begin_exam_clock', { p_attempt_id: attemptId });

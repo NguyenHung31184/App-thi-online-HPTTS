@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { clock } from '../../domain/results';
 import { useAttemptResult } from '../../queries/use-practical-exams';
+import { AttemptSittingPanel } from '../../../exam-reporting/public';
 import { StateBadge } from './StateBadge';
 
 const box = 'bg-white rounded-lg border border-slate-200 p-4';
@@ -60,6 +61,8 @@ export default function ResultDetailPage() {
           <p className="mt-3 rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900"><b>Thiếu bảo hộ:</b> {result.missingPpe.join(', ')}</p>
         )}
       </section>
+
+      {attemptId && row.state !== 'not_eligible' && <AttemptSittingPanel source="practical" attemptId={attemptId} />}
 
       {row.state !== 'not_eligible' && (
         <section className={box}>

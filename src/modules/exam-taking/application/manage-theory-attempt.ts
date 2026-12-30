@@ -2,6 +2,7 @@ import * as repository from '../data/exam-attempt-repository';
 export const getAttempt = repository.fetchAttempt;
 
 export const listAvailableTheoryWindows = repository.fetchAvailableTheoryWindows;
+export const getMyModuleSitting = repository.fetchMyModuleSitting;
 export const startTheoryAttempt = repository.startTheoryAttempt;
 export const beginTheoryAttemptClock = repository.beginExamClock;
 export const saveTheoryAttemptAnswers = repository.saveAttemptAnswers;

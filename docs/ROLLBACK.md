@@ -4,6 +4,21 @@ Mỗi dòng = 1 điểm khôi phục. Thêm entry MỚI Ở ĐẦU.
 
 ---
 
+## 2026-12-30 — Giới hạn dự thi – Lát 2: chặn lúc vào thi (migration `20261230160000`, CHƯA áp production)
+
+- Thứ tự: `202612281900_final_exam_limit.sql` của app quản lý (gói CT1) → migration này → phát hành code App thi → mới đặt `QUANLY_API_URL`.
+  Đặt `QUANLY_API_URL` trước thì điểm của các lượt cũ gửi qua API bị đếm từng lần, trái chốt "không áp ngược".
+- Code mới lên trước migration: không hỏng việc thi, chỉ không hiện số lần, và màn kết quả báo "Không tải được số lần dự thi".
+- Lùi việc chặn (giữ lịch sử bỏ lượt, không mất dữ liệu):
+```sql
+BEGIN;
+DROP TRIGGER guard_practical_sitting ON public.practical_attempts;
+CREATE OR REPLACE FUNCTION exam_private.assert_module_sitting_allowed(p_student text,p_class text,p_module text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$ BEGIN RETURN; END $$;
+COMMIT;
+```
+- Điểm trong sổ đã bị hủy vì bỏ lượt thì không tự khôi phục.
+
 ## 2026-12-23 — Khóa quyền gọi hàm tính điểm cũ `recompute_attempt_score` (migration `20261223190000`, CHƯA áp production)
 
 - Hàm cộng theo `auto_earned` và bảng `questions` cũ nên ra điểm sai với đề lấy từ ngân hàng câu hỏi. Không màn nào gọi.

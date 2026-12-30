@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-12-30 | Giới hạn dự thi – Lát 2: chặn lúc vào thi
+
+- Tối đa 3 lần dự thi một mô đun trong lớp, đếm chung mọi kỳ không phải thi thử, bỏ dở cũng tính; đã đạt mô đun thì không vào. Lượt trước lúc áp gộp thành một lần.
+  Lý thuyết chặn ở `start_exam_attempt`, thực hành chặn khi giáo viên mở phiếu chấm ở Sổ chuyên cần. Màn thể lệ hiện "Đã dự thi mô đun này: 1/3 lần".
+- Giáo vụ (có quyền vào khu Quản trị App thi) và quản trị bỏ lượt lý thuyết hỏng ở màn Kết quả bài thi, ghi lý do; điểm đã vào sổ mới của lượt đó bị hủy theo. Giáo viên không bỏ được.
+- Vấn đề: rà độc lập thấy đường gửi điểm cũ làm một lượt bị đếm hai lần → chụp lại điểm cũ lúc áp. Bỏ lượt thực hành thì Sổ chuyên cần vẫn mở phiếu cũ → chỉ cho bỏ lượt lý thuyết.
+- Kiểm: 433 test, tsc, boundaries, build; phá thử 12 chỗ; chạy trên cấu trúc thật ở CN1 trong giao dịch tự hoàn tác. Lint còn 2 lỗi cũ ở `AccessLockAlert.tsx`.
+- Kế: Lát 3 (học lại mô đun, đếm lại từ đầu). Chưa phát hành, chưa áp production.
+
+---
+
 ## 2026-11-05 | Nút mở app HPTTS khác, không đăng nhập lại
 
 - Quyền vào từng app cấp ở tab cấp quyền của app quản lý (`exam_role` cho App thi). `src/platform/auth/app-handoff.ts`

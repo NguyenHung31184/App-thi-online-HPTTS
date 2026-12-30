@@ -24,6 +24,14 @@ describe('examRuleSections', () => {
     expect(text).toContain('đến lần thứ 5 hệ thống tự nộp bài');
   });
 
+  it('states the module limit over every window, but not for a trial', () => {
+    const moduleSitting = { used: 1, limit: 3 };
+    expect(examRuleFacts({ moduleSitting })).toEqual([{ label: 'Đã dự thi mô đun này', value: '1/3 lần' }]);
+    const text = (isTrial: boolean) => examRuleSections({ isTrial, moduleSitting }).flatMap((section) => section.items).join(' ');
+    expect(text(false)).toContain('dự thi tối đa 3 lần');
+    expect(text(true)).not.toContain('dự thi tối đa');
+  });
+
   it('tells a trial student the score is not recorded', () => {
     const text = examRuleSections({ isTrial: true, maxAttempts: 2 }).flatMap((section) => section.items).join(' ');
     expect(text).toContain('điểm không ghi vào hồ sơ học tập');

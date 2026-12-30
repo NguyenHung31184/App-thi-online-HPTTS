@@ -77,6 +77,22 @@ describe('TTDT delivery', () => {
     await processSyncJob(admin,{ ...job,source:'practical',attempt_id:'field' },config);
     expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({ final_exam_score:0,passed:false,disqualified:true });
   });
+  // The attempt started at 1970-01-01T00:16:40Z (1 000 000 ms).
+  it.each([
+    ['an earlier round', [{ created_at:'1970-01-01T00:16:41Z' }], null, 'MODULE_RETAKEN'],
+    ['the round after the decision', [{ created_at:'1970-01-01T00:16:39Z' }], null, undefined],
+    ['a student with no decision', [], null, undefined],
+    ['a database without the table yet', null, { code:'PGRST205',message:'no table' }, undefined],
+  ])('on the old path, checks for a retaken module: %s', async (_case,retakes,error,code) => {
+    const { admin } = fakeDatabase({ attempts: { id:'attempt',user_id:'student',status:'completed',score:0.8,started_at:1_000_000,completed_at:2_000_000,exam_id:'exam',window_id:'window' } });
+    const from = admin.from.bind(admin);
+    const list = (data: unknown,problem: unknown = null) => { const q: Record<string,unknown> = { then: (done: (v: unknown) => void) => done({ data,error:problem }) }; for (const m of ['select','eq','in','is']) q[m] = () => q; return q; };
+    admin.from = ((table: string) => table === 'enrollments' ? list([{ id:'e' }]) : table === 'module_retakes' ? list(retakes,error) : from(table)) as unknown as typeof admin.from;
+    const send = vi.fn().mockImplementation(async () => new Response('{"success":true}'));
+    vi.stubGlobal('fetch',send);
+    expect((await processSyncJob(admin,job,{ ...config,edge:true })).code).toBe(code);
+    expect(send).toHaveBeenCalledTimes(code ? 0 : 1);
+  });
   it('reports an expired lease instead of declaring delivery complete', async () => {
     const { admin,rpc } = fakeDatabase();
     rpc.mockResolvedValue({data:false,error:null});
@@ -87,7 +103,7 @@ describe('TTDT delivery', () => {
 
 describe('where grades are sent', () => {
   const old = { TTDT_RECEIVE_GRADES_URL:'https://old.example/receive-exam-results',TTDT_API_KEY:'old-key' };
-  const oldTarget = { url:'https://old.example/receive-exam-results',apiKey:'old-key' };
+  const oldTarget = { url:'https://old.example/receive-exam-results',apiKey:'old-key',edge:true };
   it('keeps the Edge Function until the management API is configured', () => {
     expect(gradeTarget(old)).toEqual(oldTarget);
     expect(gradeTarget({ ...old,QUANLY_API_URL:' ',QUANLY_API_KEY:'new-key' })).toEqual(oldTarget);
@@ -126,6 +142,7 @@ describe('when to stop sending', () => {
     [409,'{"success":false,"code":"GRADES_LOCKED","error":"Ghi điểm thất bại"}','GRADES_LOCKED'],
     [409,'{"code":"FINAL_LIMIT","message":"Học viên đã dự thi đủ 3 lần mô đun này nên không nhận thêm bài thi."}','FINAL_LIMIT'],
     [409,'{"code":"APPEAL_GRADE","message":"Bài thi này đã phúc khảo, điểm hội đồng duyệt được giữ."}','APPEAL_GRADE'],
+    [409,'{"code":"MODULE_RETAKEN","message":"Bài thi này thuộc lần học trước; học viên đã có quyết định học lại mô đun."}','MODULE_RETAKEN'],
     [409,'{"code":"FINAL_EXISTS","message":"Học viên đã đạt mô đun này nên không nhận thêm bài thi."}','FINAL_EXISTS'],
     [404,'{"code":"EXAM_STUDENT_NOT_IN_CLASS","message":"Học viên không có trong lớp này"}','EXAM_STUDENT_NOT_IN_CLASS'],
     [400,'{"success":false,"error":"module_id là bắt buộc"}','REFUSED'],

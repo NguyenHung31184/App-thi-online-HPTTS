@@ -6,7 +6,7 @@ Mỗi dòng = 1 điểm khôi phục. Thêm entry MỚI Ở ĐẦU.
 
 ## 2026-12-30 — Giới hạn dự thi – Lát 2: chặn lúc vào thi (migration `20261230160000`, CHƯA áp production)
 
-- Thứ tự: `202612281900_final_exam_limit.sql` của app quản lý (gói CT1) → migration này → phát hành code App thi → mới đặt `QUANLY_API_URL`.
+- Thứ tự: `202612281900_final_exam_limit.sql` rồi `202612302350_module_retakes.sql` của app quản lý (gói CT1) → migration này → phát hành code App thi → mới đặt `QUANLY_API_URL`.
   Đặt `QUANLY_API_URL` trước thì điểm của các lượt cũ gửi qua API bị đếm từng lần, trái chốt "không áp ngược".
 - Code mới lên trước migration: không hỏng việc thi, chỉ không hiện số lần, và màn kết quả báo "Không tải được số lần dự thi".
 - Lùi việc chặn (giữ lịch sử bỏ lượt, không mất dữ liệu):

@@ -33,6 +33,7 @@ const HELP: Record<string, ProblemHelp> = {
   MODULE_NOT_IN_PROGRAM: { reason: 'Mô-đun của đề thi không thuộc chương trình của lớp.', fix: 'Kiểm tra mô-đun của đề thi hoặc chương trình của lớp, sửa cho khớp rồi bấm "Gửi lại".' },
   FINAL_LIMIT: { reason: 'Học viên đã dự thi đủ 3 lần mô-đun này.', fix: 'Bài này không vào sổ điểm: bấm "Bỏ, không gửi" và ghi lý do. Nếu một lần thi trước bị ghi nhầm, nhờ giáo vụ hủy điểm nhập tay đó ở sổ điểm rồi bấm "Gửi lại".' },
   APPEAL_GRADE: { reason: 'Bài này đã phúc khảo, điểm hội đồng duyệt được giữ.', fix: 'Bấm "Bỏ, không gửi" và ghi lý do. Điểm phúc khảo sai thì mở lại đơn ở màn Khiếu nại, phúc khảo của app quản lý.' },
+  MODULE_RETAKEN: { reason: 'Bài này thuộc lần học trước, học viên đã có quyết định học lại mô-đun.', fix: 'Bài không vào sổ điểm của lần học mới: bấm "Bỏ, không gửi" và ghi lý do. Quyết định ghi nhầm thì nhờ giáo vụ hủy ở sổ điểm rồi bấm "Gửi lại".' },
   FINAL_EXISTS: { reason: 'Học viên đã đạt mô-đun này nên không nhận thêm bài thi.', fix: 'Giữ điểm đang có thì bấm "Bỏ, không gửi" và ghi lý do. Muốn cho luyện tập thì tạo kỳ thi thử.' },
   MAPPING_MISSING: { reason: 'Thiếu mô-đun, lớp hoặc học viên.', fix: 'Đề thi phải có mô-đun, kỳ thi phải có lớp, tài khoản thi phải đã xác thực CCCD. Bổ sung phần thiếu rồi bấm "Gửi lại".' },
   RETRY_LIMIT: { reason: 'Đã thử nhiều lần trong khoảng 3 ngày mà hệ thống nhận điểm vẫn lỗi.', fix: 'Báo quản trị kiểm tra kết nối. Khi hệ thống chạy lại, bấm "Gửi lại".' },

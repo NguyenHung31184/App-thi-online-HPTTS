@@ -106,6 +106,7 @@ beforeAll(async () => {
     CREATE TABLE grade_details(enrollment_id text,module_id text,regular_score numeric,midterm_score numeric,final_exam_score numeric,
       practical_exam_score numeric,is_deleted boolean DEFAULT false);
     CREATE TABLE complaint_appeals(old_entry_id uuid,new_entry_id uuid);
+    CREATE TABLE module_retakes(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),enrollment_id text,module_id text,created_at timestamptz,cancelled_at timestamptz);
     CREATE FUNCTION final_exam_limit() RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 3 $$;
     CREATE FUNCTION final_exam_count(p_enrollment_id text,p_module_id text) RETURNS integer LANGUAGE sql STABLE AS $$
       SELECT count(*)::integer FROM grade_entries WHERE enrollment_id=p_enrollment_id AND module_id=p_module_id AND kind='final' AND voided_at IS NULL $$;
@@ -854,6 +855,31 @@ describe('module exam limit over every window of a class', () => {
     await refuses(async () => { await enter(); throw new Error('entered'); }, 'module_exam_limit_reached');
     await admin("UPDATE grade_entries SET voided_at=now() WHERE score=2");
     await refuses(() => enter(), 'module_already_passed');
+  });
+
+  it('starts again from zero after a decision to retake the module, and counts to three again', async () => {
+    await early(4);
+    const [first] = [await sit()]; await sit();
+    await refuses(() => enter(), 'module_exam_limit_reached');
+    await admin("UPDATE attempts SET started_at=(extract(epoch from now() - interval '1 hour')*1000)::bigint WHERE started_at>(extract(epoch from now() - interval '1 day')*1000)::bigint");
+    await admin("UPDATE exam_private.module_exam_limit_start SET starts_at=now() - interval '1 day'");
+    await refuses(() => enter(), 'module_exam_limit_reached');
+    await admin("INSERT INTO module_retakes(enrollment_id,module_id,created_at) VALUES($1,'another-module',now() - interval '1 minute')", [enrollment]);
+    await refuses(() => enter(), 'module_exam_limit_reached');
+    await admin("INSERT INTO module_retakes(enrollment_id,module_id,created_at) VALUES($1,$2,now() - interval '1 minute')", [enrollment, moduleId]);
+    await refuses(() => voidAs(academic, first), 'lần học trước');
+    const pending = async () => (await admin<{ n: number }>('SELECT exam_private.module_sittings_pending($1,$2,$3) n', [student, classId, moduleId]))[0].n;
+    expect(await pending()).toBe(0);
+    const open = await enter();
+    expect(await pending()).toBe(1);
+    await login(student); await finalize(open, 'B');
+    expect(await pending()).toBe(1);
+    await admin("UPDATE exam_sync_jobs SET status='success' WHERE attempt_id=$1", [open]);
+    expect(await pending()).toBe(0);
+    await sit(window2); await sit();
+    await refuses(() => enter(), 'module_exam_limit_reached');
+    await admin('UPDATE module_retakes SET cancelled_at=now() WHERE module_id=$1', [moduleId]);
+    expect(await admin('SELECT exam_private.module_sitting_count($1,$2,$3) n', [student, classId, moduleId])).toEqual([{ n: 6 }]);
   });
 
   it('lets Giáo vụ void a broken sitting, which gives the sitting back and stops its grade', async () => {

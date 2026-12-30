@@ -2,7 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { isExamPassed } from '../src/shared/domain/exam-result.js';
 
 export interface SyncJob { id: string; source: 'theory' | 'practical'; attempt_id: string; lease_token: string }
-export interface SyncConfig { url: string; apiKey: string }
+/** edge: the old Edge Function, which knows nothing about retaken modules. */
+export interface SyncConfig { url: string; apiKey: string; edge?: boolean }
 export class SyncError extends Error {
   status: number;
   /** Set when a retry cannot help until a person corrects the data. */
@@ -23,7 +24,7 @@ export class DeliveryError extends Error {
  */
 export function gradeTarget(env: Record<string, string | undefined> = process.env): SyncConfig | null {
   const base = env.QUANLY_API_URL?.trim().replace(/\/+$/, '');
-  if (!base) return env.TTDT_RECEIVE_GRADES_URL && env.TTDT_API_KEY ? { url: env.TTDT_RECEIVE_GRADES_URL, apiKey: env.TTDT_API_KEY } : null;
+  if (!base) return env.TTDT_RECEIVE_GRADES_URL && env.TTDT_API_KEY ? { url: env.TTDT_RECEIVE_GRADES_URL, apiKey: env.TTDT_API_KEY, edge: true } : null;
   const apiKey = env.QUANLY_API_KEY?.trim();
   if (!apiKey || !URL.canParse(base)) return null;
   const { protocol, hostname } = new URL(base);
@@ -33,7 +34,7 @@ export function gradeTarget(env: Record<string, string | undefined> = process.en
 
 // The management API answers `status`; the Edge Function answers `success: true`. Both mean the grade was handled.
 const ACCEPTED = new Set(['recorded', 'replaced', 'duplicate', 'exempt']);
-const REFUSED = new Set(['EXAM_RESULT_INVALID', 'VALIDATION_FAILED', 'EXAM_STUDENT_NOT_IN_CLASS', 'MODULE_NOT_IN_PROGRAM', 'GRADES_LOCKED', 'CLASS_ARCHIVED', 'FINAL_LIMIT', 'FINAL_EXISTS', 'APPEAL_GRADE']);
+const REFUSED = new Set(['EXAM_RESULT_INVALID', 'VALIDATION_FAILED', 'EXAM_STUDENT_NOT_IN_CLASS', 'MODULE_NOT_IN_PROGRAM', 'GRADES_LOCKED', 'CLASS_ARCHIVED', 'FINAL_LIMIT', 'FINAL_EXISTS', 'APPEAL_GRADE', 'MODULE_RETAKEN']);
 const REFUSED_STATUS = new Set([400, 404, 409, 422]);
 
 export async function prepareSync(admin: SupabaseClient, source: 'theory' | 'practical', attemptId: string) {
@@ -80,6 +81,7 @@ export async function prepareSync(admin: SupabaseClient, source: 'theory' | 'pra
   return {
     table, ownerId: String(attempt.user_id ?? ''), trial,
     targetKey: [source, studentId ?? attempt.user_id, classId, moduleId].filter((x) => x != null).join(':'),
+    startedAt: source === 'theory' ? Number(attempt.started_at) : Date.parse(attempt.created_at),
     completedAt: source === 'theory' ? new Date(Number(attempt.completed_at)).toISOString() : attempt.graded_at,
     payload: {
       attempt_id: attemptId, source, enrollment_id: null, student_id: studentId,
@@ -93,6 +95,25 @@ export async function prepareSync(admin: SupabaseClient, source: 'theory' | 'pra
       ? { attempt_id: attemptId, module_id: moduleId, exam_title: title, window_id: attempt.window_id, class_id: classId }
       : { practical_attempt_id: attemptId, module_id: moduleId },
   };
+}
+
+// What PostgREST and Postgres answer while the management app's module_retakes migration is not applied yet.
+const NO_TABLE = new Set(['PGRST205', '42P01']);
+
+/** The management API refuses a sitting from before a decision to retake the module; the Edge Function would file it as new. */
+async function refuseRetaken(admin: SupabaseClient, { startedAt, payload }: Awaited<ReturnType<typeof prepareSync>>) {
+  const { data: enrollments, error } = await admin.from('enrollments').select('id')
+    .eq('student_id', payload.student_id).eq('class_id', payload.class_id).eq('is_deleted', false);
+  if (error) throw new Error(error.message);
+  const { data: retakes, error: retakeError } = await admin.from('module_retakes').select('created_at')
+    .in('enrollment_id', (enrollments ?? []).map((e) => e.id)).eq('module_id', payload.module_id).is('cancelled_at', null);
+  if (retakeError) {
+    if (NO_TABLE.has(retakeError.code)) return;
+    throw new Error(retakeError.message);
+  }
+  if ((retakes ?? []).some((r) => startedAt < Date.parse(r.created_at))) {
+    throw new SyncError(409, 'Bài thuộc lần học trước, học viên đã có quyết định học lại mô-đun.', 'MODULE_RETAKEN');
+  }
 }
 
 export async function deliverGrade(config: SyncConfig, payload: unknown, send: typeof fetch = fetch): Promise<void> {
@@ -117,6 +138,7 @@ export async function processSyncJob(admin: SupabaseClient, job: SyncJob, config
   try {
     prepared = await prepareSync(admin, job.source, job.attempt_id);
     if (!prepared.trial) {
+      if (config.edge) await refuseRetaken(admin, prepared);
       await deliverGrade(config, prepared.payload);
       const { error } = await admin.from(prepared.table).update({ synced_to_ttdt_at: new Date().toISOString() }).eq('id', job.attempt_id);
       if (error) throw new Error(error.message);

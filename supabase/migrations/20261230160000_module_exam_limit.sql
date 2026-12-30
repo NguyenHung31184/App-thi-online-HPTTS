@@ -3,15 +3,16 @@
 -- bỏ dở cũng tính. Đã đạt mô đun thì không vào thi nữa. Giáo vụ, quản trị bỏ được lượt lý thuyết hỏng (mất mạng, hỏng máy), ghi lý do.
 -- Không áp ngược: mọi lượt trước lúc áp file này gộp lại tính một lần, như Lát 1 tính điểm cũ ở grade_details.
 -- Số lần tối đa và số lần ở sổ điểm lấy từ app quản lý: final_exam_limit(), final_exam_count() (202612281900_final_exam_limit.sql).
--- ÁP SAU migration đó và 20261223190000, TRƯỚC khi đặt QUANLY_API_URL (điểm lượt cũ gửi qua API sẽ bị đếm từng lần). Đổi grade_entries (bảng của app quản lý) đúng một chỗ: hủy điểm App thi đã gửi của lượt bị bỏ.
+-- Có quyết định học lại mô đun (module_retakes, 202612302350_module_retakes.sql) thì đếm lại từ 0 kể từ lúc ghi quyết định.
+-- ÁP SAU hai migration đó và 20261223190000, TRƯỚC khi đặt QUANLY_API_URL (điểm lượt cũ gửi qua API sẽ bị đếm từng lần). Đổi grade_entries (bảng của app quản lý) đúng một chỗ: hủy điểm App thi đã gửi của lượt bị bỏ.
 -- Hoàn tác: docs/ROLLBACK.md, mục 2026-12-30.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
 DO $$ BEGIN
   IF to_regprocedure('public.final_exam_count(text,text)') IS NULL OR to_regprocedure('public.final_exam_limit()') IS NULL
-    OR to_regclass('public.complaint_appeals') IS NULL THEN
-    RAISE EXCEPTION 'module_exam_limit: áp 202612281900_final_exam_limit.sql của app quản lý trước';
+    OR to_regclass('public.complaint_appeals') IS NULL OR to_regclass('public.module_retakes') IS NULL THEN
+    RAISE EXCEPTION 'module_exam_limit: áp 202612281900_final_exam_limit.sql và 202612302350_module_retakes.sql của app quản lý trước';
   END IF;
 END $$;
 
@@ -64,15 +65,37 @@ CREATE VIEW exam_private.module_sittings AS
     AND NOT EXISTS (SELECT 1 FROM public.exam_attempt_voids v WHERE v.source = 'practical' AND v.attempt_id = a.id);
 REVOKE ALL ON exam_private.module_sittings FROM PUBLIC, anon, authenticated;
 
+-- When the student's current round of this module began: the latest decision to retake it. Null on the first round.
+CREATE FUNCTION exam_private.module_round_start(p_student text,p_class text,p_module text)
+RETURNS timestamptz LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT max(r.created_at) FROM public.module_retakes r JOIN public.enrollments e ON e.id::text = r.enrollment_id::text
+  WHERE e.student_id::text = p_student AND e.class_id::text = p_class AND NOT coalesce(e.is_deleted,false)
+    AND r.module_id::text = p_module AND r.cancelled_at IS NULL
+$$;
+
+-- Sittings of the current round whose grade is not in the grade book yet: still open, waiting to be marked, or waiting to be sent.
+-- The management app does not call the attempts used up while one of them could still pass (202612302350).
+CREATE FUNCTION exam_private.module_sittings_pending(p_student text,p_class text,p_module text)
+RETURNS integer LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT count(*)::integer FROM exam_private.module_sittings m
+  CROSS JOIN (SELECT exam_private.module_round_start(p_student,p_class,p_module) AS retaken_at) r
+  WHERE m.student_id = p_student AND m.class_id = p_class AND m.module_id = p_module AND (r.retaken_at IS NULL OR m.started_at >= r.retaken_at)
+    AND ((m.source = 'theory' AND EXISTS (SELECT 1 FROM public.attempts a WHERE a.id = m.id AND a.status = 'in_progress'))
+      OR (m.source = 'practical' AND EXISTS (SELECT 1 FROM public.practical_attempts a WHERE a.id = m.id AND a.status <> 'graded'))
+      OR EXISTS (SELECT 1 FROM public.exam_sync_jobs j WHERE j.source = m.source AND j.attempt_id = m.id AND j.status IN ('pending','processing','blocked')))
+$$;
+
 CREATE FUNCTION exam_private.module_sitting_count(p_student text,p_class text,p_module text)
 RETURNS integer LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
   WITH en AS (
     SELECT e.id::text AS id FROM public.enrollments e
     WHERE e.student_id::text = p_student AND e.class_id::text = p_class AND NOT coalesce(e.is_deleted,false) ORDER BY e.id LIMIT 1
+  ), round AS (
+    SELECT r.starts_at,exam_private.module_round_start(p_student,p_class,p_module) AS retaken_at FROM exam_private.module_exam_limit_start r
   ), app AS (
     SELECT count(*) FILTER (WHERE m.started_at >= r.starts_at) AS counted,count(*) FILTER (WHERE m.started_at < r.starts_at) AS earlier
-    FROM exam_private.module_sittings m CROSS JOIN exam_private.module_exam_limit_start r
-    WHERE m.student_id = p_student AND m.class_id = p_class AND m.module_id = p_module
+    FROM exam_private.module_sittings m CROSS JOIN round r
+    WHERE (r.retaken_at IS NULL OR m.started_at >= r.retaken_at) AND m.student_id = p_student AND m.class_id = p_class AND m.module_id = p_module
   ), book AS (
     -- Sittings the exam app does not hold: finals typed in from paper, and the appeal grade that replaced one.
     SELECT count(*) AS typed FROM public.grade_entries g JOIN en ON en.id = g.enrollment_id::text
@@ -81,7 +104,8 @@ RETURNS integer LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, p
         SELECT 1 FROM public.complaint_appeals c JOIN public.grade_entries o ON o.id = c.old_entry_id
         WHERE c.new_entry_id = g.id AND o.source <> 'exam_app')))
   ), old_book AS (
-    SELECT EXISTS (SELECT 1 FROM exam_private.module_finals_before_limit d JOIN en ON en.id = d.enrollment_id WHERE d.module_id = p_module) AS found
+    SELECT EXISTS (SELECT 1 FROM exam_private.module_finals_before_limit d JOIN en ON en.id = d.enrollment_id WHERE d.module_id = p_module)
+      AND (SELECT r.retaken_at FROM round r) IS NULL AS found
   )
   -- The grade book's own count wins when it is higher (an attempt purged from the exam app still has its grade).
   SELECT greatest(
@@ -273,6 +297,9 @@ BEGIN
   IF v_sitting.started_at < (SELECT starts_at FROM exam_private.module_exam_limit_start) THEN
     RAISE EXCEPTION 'Các lượt thi trước ngày áp dụng giới hạn chỉ tính chung một lần nên không cần bỏ.' USING ERRCODE = 'P0001';
   END IF;
+  IF v_sitting.started_at < exam_private.module_round_start(v_sitting.student_id,v_sitting.class_id,v_sitting.module_id) THEN
+    RAISE EXCEPTION 'Lượt này thuộc lần học trước, học viên đã học lại mô đun nên không cần bỏ.' USING ERRCODE = 'P0001';
+  END IF;
   IF v_status = 'in_progress' THEN
     RAISE EXCEPTION 'Bài đang làm. Học viên vào lại bằng mã cũ để làm tiếp, hoặc chờ hết giờ hệ thống tự nộp rồi bỏ lượt.' USING ERRCODE = 'P0001';
   END IF;
@@ -309,7 +336,7 @@ BEGIN
   INSERT INTO public.exam_attempt_voids(source,attempt_id,reason,voided_by,voided_by_name) VALUES (p_source,p_attempt_id,v_reason,auth.uid(),v_name);
 END $$;
 
-REVOKE ALL ON FUNCTION exam_private.module_sitting_count(text,text,text),exam_private.module_passed(text,text,text),
+REVOKE ALL ON FUNCTION exam_private.module_round_start(text,text,text),exam_private.module_sittings_pending(text,text,text),exam_private.module_sitting_count(text,text,text),exam_private.module_passed(text,text,text),
   exam_private.assert_module_sitting_allowed(text,text,text),exam_private.may_void_attempt(),exam_private.guard_practical_sitting(),
   exam_private.keep_voided_attempt(),exam_private.keep_voided_job() FROM PUBLIC,anon,authenticated;
 REVOKE ALL ON FUNCTION public.get_attempt_sitting(text,uuid),public.get_my_module_sitting(uuid),public.void_exam_attempt(text,uuid,text) FROM PUBLIC,anon;

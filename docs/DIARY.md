@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-12-31 | Giới hạn dự thi – Lát 3: đếm lại khi học lại mô đun
+
+- Có quyết định học lại (`module_retakes`, app quản lý ghi) thì số lần dự thi đếm lại từ 0; không bỏ được lượt của lần học trước. Thêm `module_sittings_pending`: app quản lý chưa kết luận hết lượt khi còn bài chưa có điểm.
+- Bài của lần học trước không gửi vào sổ mới: API trả `MODULE_RETAKEN`; còn dùng đường cũ thì App thi tự kiểm trước khi gửi.
+- Kiểm: 439 test, tsc, boundaries, build; chạy trên cấu trúc thật ở CN1 trong giao dịch tự hoàn tác. Chưa phát hành, chưa áp production.
+
+---
+
 ## 2026-12-30 | Giới hạn dự thi – Lát 2: chặn lúc vào thi
 
 - Tối đa 3 lần dự thi một mô đun trong lớp, đếm chung mọi kỳ không phải thi thử, bỏ dở cũng tính; đã đạt mô đun thì không vào. Lượt trước lúc áp gộp thành một lần.

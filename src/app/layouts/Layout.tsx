@@ -1,9 +1,10 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import { studentAreaAccess, useAuth } from '../../modules/identity-access/public';
 import { RegulationFirstLoginGate, regulationCheckApplies } from '../../modules/regulation/public';
+import { rememberReturnPath } from '../../platform/browser/return-path';
 import AppLayout, { type NavSection } from '../../shared/ui/AppLayout';
-import { DashboardIcon, IdCardIcon, SettingsIcon, ExamIcon, GradingIcon, RegulationIcon } from '../../shared/ui/Icons';
+import { DashboardIcon, IdCardIcon, SettingsIcon, ExamIcon, GradingIcon, QrIcon, RegulationIcon } from '../../shared/ui/Icons';
 
 const viewTitles: Record<string, string> = {
   '/dashboard': 'Trang chủ',
@@ -11,6 +12,7 @@ const viewTitles: Record<string, string> = {
   '/verify-cccd': 'Xác thực CCCD',
   '/admin': 'Quản trị',
   '/student/learn': 'Học trực tuyến',
+  '/student/attendance': 'Điểm danh',
   '/student/regulation': 'Quy chế đào tạo',
 };
 
@@ -47,6 +49,7 @@ export default function Layout() {
         id: 'student',
         title: 'Học viên',
         items: [
+          { to: '/student/attendance', label: 'Điểm danh', icon: QrIcon },
           { to: '/student/learn', label: 'Học trực tuyến', icon: DashboardIcon },
           { to: '/student/exams', label: 'Bài thi', icon: ExamIcon },
           { to: '/student/results', label: 'Kết quả', icon: GradingIcon },
@@ -73,6 +76,9 @@ export default function Layout() {
   }, [location.pathname]);
 
   const access = studentAreaAccess({ loading, user, studentSession });
+  // Link of an attendance QR opened while signed out: straight to the login, then back to the page.
+  const scannedWhileSignedOut = access.kind === 'redirect' && location.pathname === '/student/attendance';
+  useEffect(() => { if (scannedWhileSignedOut) rememberReturnPath('/student/attendance'); }, [scannedWhileSignedOut]);
   if (access.kind === 'loading') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
@@ -80,7 +86,7 @@ export default function Layout() {
       </div>
     );
   }
-  if (access.kind === 'redirect') return <Navigate to={access.to} replace />;
+  if (access.kind === 'redirect') return <Navigate to={scannedWhileSignedOut ? '/login' : access.to} replace />;
 
   const displayEmail =
     user?.email ?? studentSession?.student_code ?? studentSession?.student_id ?? 'Thí sinh';

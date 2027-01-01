@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { takeReturnPath } from '../../../platform/browser/return-path';
 import { landingPathAfterLogin, loginEmail } from '../domain/access';
 import { useAuth } from '../queries/auth-context';
 
@@ -18,7 +19,7 @@ export default function LoginPage() {
     const { error: err, user } = await signIn(loginEmail(email), password);
     setLoading(false);
     if (err) setError(err);
-    else navigate(landingPathAfterLogin(user?.role), { replace: true });
+    else navigate((user?.role === 'student' && takeReturnPath()) || landingPathAfterLogin(user?.role), { replace: true });
   };
 
   return (

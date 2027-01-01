@@ -183,7 +183,13 @@ function StudentDashboard() {
       )}
 
       {user?.role !== 'admin' && (
-        <div className="flex gap-3 mb-6">
+        <div className="flex flex-wrap gap-3 mb-6">
+          <Link
+            to="/student/attendance"
+            className="inline-flex min-h-11 items-center px-4 border border-brand-500 bg-white text-brand-700 font-semibold rounded-lg hover:bg-brand-50 transition-colors"
+          >
+            Điểm danh buổi học
+          </Link>
           <Link
             to="/verify-cccd"
             className="px-4 py-2.5 bg-brand-500 text-white font-semibold rounded-lg hover:bg-brand-600 transition-colors"

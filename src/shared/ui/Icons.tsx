@@ -14,12 +14,14 @@ import {
   Menu,
   ListChecks,
   BookOpen,
+  QrCode,
 } from 'lucide-react';
 
 const defaultProps = { size: 20, strokeWidth: 1.5 };
 
 type IconProps = SVGProps<SVGSVGElement> & { className?: string };
 
+export const QrIcon = (p: IconProps) => <QrCode {...defaultProps} {...p} />;
 export const DashboardIcon = (p: IconProps) => <LayoutDashboard {...defaultProps} {...p} />;
 export const IdCardIcon = (p: IconProps) => <CreditCard {...defaultProps} {...p} />;
 export const ExamIcon = (p: IconProps) => <FileText {...defaultProps} {...p} />;

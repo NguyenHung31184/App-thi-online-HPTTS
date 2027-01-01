@@ -16,12 +16,12 @@ describe('roles and sign-in', () => {
     expect(loginEmail('gv@hptts.vn')).toBe('gv@hptts.vn');
   });
 
-  it('sends staff to the admin dashboard and students to the CCCD check', () => {
+  it('sends staff to the admin dashboard and students to their dashboard, not the CCCD check', () => {
     expect(landingPathAfterLogin('admin')).toBe('/admin/dashboard');
     expect(landingPathAfterLogin('teacher')).toBe('/admin/dashboard');
     expect(landingPathAfterLogin('proctor')).toBe('/admin/dashboard');
-    expect(landingPathAfterLogin('student')).toBe('/verify-cccd');
-    expect(landingPathAfterLogin(undefined)).toBe('/verify-cccd');
+    expect(landingPathAfterLogin('student')).toBe('/dashboard');
+    expect(landingPathAfterLogin(undefined)).toBe('/dashboard');
   });
 });
 

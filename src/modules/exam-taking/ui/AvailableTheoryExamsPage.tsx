@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../identity-access/public';
 import { ExamCard } from '../../../shared/ui/ExamCard';
 import { useAvailableTheoryWindows, useExamForRules, useStartTheoryAttempt } from '../queries/use-theory-attempt';
@@ -20,6 +20,7 @@ export default function AvailableTheoryExamsPage() {
   const windowsQuery = useAvailableTheoryWindows();
   const startAttempt = useStartTheoryAttempt();
   const windows = windowsQuery.data ?? [];
+  const cccdVerified = Boolean(user?.student_id || studentSession?.student_id);
   const error = windowsQuery.error instanceof Error ? windowsQuery.error.message : '';
   const rulesWindow = windows.find((window) => window.id === rulesWindowId) ?? null;
   // A window that draws one of several exams has no single exam to describe before the attempt starts.
@@ -34,7 +35,7 @@ export default function AvailableTheoryExamsPage() {
     const accessCode = (codeByWindow[windowId] ?? '').trim();
     if (!accessCode) { setEnterError('Vui lòng nhập mã truy cập.'); return; }
     if (!user?.id) { setEnterError('Bạn chưa đăng nhập tài khoản thi. Vui lòng đăng nhập rồi thử lại.'); return; }
-    if (!user.student_id && !studentSession?.student_id) {
+    if (!cccdVerified) {
       setEnterError('Vui lòng xác thực CCCD trước khi vào phòng thi.');
       return;
     }
@@ -92,6 +93,12 @@ export default function AvailableTheoryExamsPage() {
     <div className="max-w-4xl mx-auto">
       <h2 className="text-xl font-bold text-slate-800 mb-2">Kỳ thi đang mở</h2>
       <p className="text-sm text-slate-600 mb-4">Nhập mã truy cập do giám thị cung cấp để vào phòng thi.</p>
+      {!cccdVerified && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <p>Bạn cần xác thực CCCD trước khi vào thi.</p>
+          <Link to="/verify-cccd" className="mt-3 inline-flex min-h-11 items-center rounded-lg bg-brand-500 px-4 font-semibold text-white hover:bg-brand-600">Xác thực CCCD</Link>
+        </div>
+      )}
       {windowsQuery.isLoading && <p className="text-slate-500">Đang tải...</p>}
       {error && <p className="text-red-600">{error}</p>}
       {enterError && <p className="text-amber-600 mb-2">{enterError}</p>}

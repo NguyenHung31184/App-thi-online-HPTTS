@@ -71,7 +71,7 @@ export default function LoginPage() {
         </form>
 
         <p className="mt-6 text-xs text-slate-500 text-center">
-          Trước khi thi có thể cần xác thực CCCD (màn hình kế tiếp).
+          Chỉ khi vào thi mới cần xác thực CCCD.
         </p>
       </div>
     </div>

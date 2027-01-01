@@ -16,9 +16,9 @@ export function loginEmail(username: string): string {
   return trimmed.includes('@') ? trimmed : `${trimmed}@hptts.vn`;
 }
 
-/** Staff go to the admin dashboard; students go to the CCCD check before any exam. */
+/** Staff go to the admin dashboard, students to their own. The CCCD check is asked for when entering an exam, not at sign-in. */
 export function landingPathAfterLogin(role: UserRole | undefined): string {
-  return role === 'admin' || role === 'teacher' || role === 'proctor' ? '/admin/dashboard' : '/verify-cccd';
+  return role === 'admin' || role === 'teacher' || role === 'proctor' ? '/admin/dashboard' : '/dashboard';
 }
 
 export type GuardResult = { kind: 'loading' } | { kind: 'redirect'; to: string } | { kind: 'allow' };

@@ -18,7 +18,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     const upstream = await fetch(verifyUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': ttdtApiKey },
-      body: JSON.stringify(req.body),
+      // The account comes from the verified session, never from the request: the check is "is this card this account's student".
+      body: JSON.stringify({ ...(typeof req.body === 'string' ? JSON.parse(req.body) : req.body), exam_account_email: authData.user.email ?? '' }),
       signal: AbortSignal.timeout(20_000),
     });
     const body = await upstream.text();

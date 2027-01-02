@@ -257,70 +257,75 @@ export default function ExamTakePage() {
         <CameraRecoveryNotice status={proctoringCameraStatus} restart={() => { void evidenceRef.current?.restartCamera(); }} />
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-4 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2">
-        <span className="font-medium text-slate-800">{exam.title}</span>
-        <div className="flex items-center gap-3">
-          {autosaveStatus === 'saving' && (
-            <span className="text-xs text-slate-500">Đang lưu...</span>
-          )}
-          {autosaveStatus === 'error' && (
-            <span className="text-xs text-red-600 font-medium">⚠ Lưu thất bại — kiểm tra mạng</span>
-          )}
-          <span className={`font-mono text-lg ${remainingMs !== null && remainingMs < 60000 ? 'text-red-600' : 'text-slate-700'}`}>
-            {remainingMs !== null ? formatRemaining(remainingMs) : '—'}
-          </span>
-        </div>
-      </div>
+      {/* Đề chỉ được dựng sau khi chụp đủ ảnh: lớp phủ của bước chụp không che kín câu hỏi. */}
+      {photoVerified && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2">
+            <span className="font-medium text-slate-800">{exam.title}</span>
+            <div className="flex items-center gap-3">
+              {autosaveStatus === 'saving' && (
+                <span className="text-xs text-slate-500">Đang lưu...</span>
+              )}
+              {autosaveStatus === 'error' && (
+                <span className="text-xs text-red-600 font-medium">⚠ Lưu thất bại — kiểm tra mạng</span>
+              )}
+              <span className={`font-mono text-lg ${remainingMs !== null && remainingMs < 60000 ? 'text-red-600' : 'text-slate-700'}`}>
+                {remainingMs !== null ? formatRemaining(remainingMs) : '—'}
+              </span>
+            </div>
+          </div>
 
-      {error && (
-        <div className="mb-4 p-4 rounded-lg bg-red-50 border border-red-200">
-          <p className="text-red-800 font-medium">Lỗi nộp bài</p>
-          <p className="text-red-700 text-sm mt-1">{error}</p>
-          <div className="flex flex-wrap gap-2 mt-3">
+          {error && (
+            <div className="mb-4 p-4 rounded-lg bg-red-50 border border-red-200">
+              <p className="text-red-800 font-medium">Lỗi nộp bài</p>
+              <p className="text-red-700 text-sm mt-1">{error}</p>
+              <div className="flex flex-wrap gap-2 mt-3">
+                <button
+                  type="button"
+                  onClick={() => { setError(''); setShowSubmitConfirm(true); }}
+                  className="px-3 py-1.5 bg-red-600 text-white rounded-lg text-sm hover:bg-red-700"
+                >
+                  Thử nộp lại
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/exam/${attemptId}/result`, { replace: true })}
+                  className="px-3 py-1.5 border border-slate-400 text-slate-700 rounded-lg text-sm hover:bg-slate-100"
+                >
+                  Xem trang kết quả
+                </button>
+              </div>
+            </div>
+          )}
+
+          <p className="text-slate-500 text-sm mb-4">
+            {fullscreenSupported
+              ? 'Mỗi lần bạn chuyển sang tab khác, mở ứng dụng khác hoặc thoát toàn màn hình đều được ghi nhận.'
+              : 'Mỗi lần bạn chuyển sang tab khác hoặc mở ứng dụng khác đều được ghi nhận.'}{' '}
+            Đủ <strong>{MAX_VIOLATIONS} lần</strong> thì bài <strong>tự động nộp</strong>.
+          </p>
+
+          <TheoryQuestionList questions={shuffledQuestions} attemptId={attemptId} answers={answers} setAnswers={setAnswers} />
+
+          <div className="mt-8 flex justify-between items-center">
             <button
               type="button"
-              onClick={() => { setError(''); setShowSubmitConfirm(true); }}
-              className="px-3 py-1.5 bg-red-600 text-white rounded-lg text-sm hover:bg-red-700"
+              onClick={() => navigate('/dashboard')}
+              className="px-4 py-2 border border-slate-300 rounded-lg hover:bg-slate-50"
             >
-              Thử nộp lại
+              Quay lại (bài làm đã được lưu tạm)
             </button>
             <button
               type="button"
-              onClick={() => navigate(`/exam/${attemptId}/result`, { replace: true })}
-              className="px-3 py-1.5 border border-slate-400 text-slate-700 rounded-lg text-sm hover:bg-slate-100"
+              onClick={() => setShowSubmitConfirm(true)}
+              disabled={submitting}
+              className="px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
             >
-              Xem trang kết quả
+              {submitting ? 'Đang nộp...' : 'Nộp bài'}
             </button>
           </div>
-        </div>
+        </>
       )}
-
-      <p className="text-slate-500 text-sm mb-4">
-        {fullscreenSupported
-          ? 'Mỗi lần bạn chuyển sang tab khác, mở ứng dụng khác hoặc thoát toàn màn hình đều được ghi nhận.'
-          : 'Mỗi lần bạn chuyển sang tab khác hoặc mở ứng dụng khác đều được ghi nhận.'}{' '}
-        Đủ <strong>{MAX_VIOLATIONS} lần</strong> thì bài <strong>tự động nộp</strong>.
-      </p>
-
-      <TheoryQuestionList questions={shuffledQuestions} attemptId={attemptId} answers={answers} setAnswers={setAnswers} />
-
-      <div className="mt-8 flex justify-between items-center">
-        <button
-          type="button"
-          onClick={() => navigate('/dashboard')}
-          className="px-4 py-2 border border-slate-300 rounded-lg hover:bg-slate-50"
-        >
-          Quay lại (bài làm đã được lưu tạm)
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowSubmitConfirm(true)}
-          disabled={submitting}
-          className="px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
-        >
-          {submitting ? 'Đang nộp...' : 'Nộp bài'}
-        </button>
-      </div>
 
       <ConfirmationModal
         isOpen={showSubmitConfirm}

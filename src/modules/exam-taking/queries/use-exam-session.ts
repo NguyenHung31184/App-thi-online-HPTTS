@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { cameraHasUsableTrack, openCamera, stopCamera } from '../../../platform/media/camera';
+import { isBlankFrame } from '../../../platform/media/frame-check';
 import { activeFullscreenElement, listenForFullscreenChange, requestPageFullscreen, supportsFullscreen } from '../../../platform/browser/fullscreen';
 import type { Attempt, Exam, QuestionForStudent } from '../../../types';
 import { useAuth } from '../../identity-access/public';
@@ -410,6 +411,10 @@ export function useExamSession() {
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('Không tạo được canvas.');
       ctx.drawImage(video, 0, 0);
+      if (isBlankFrame(canvas)) {
+        setCameraError('Ảnh đang đen hoặc chưa có hình. Mở khóa điện thoại, bỏ vật che ống kính, bật đèn rồi chụp lại; nếu vẫn đen, bấm Thử lại camera.');
+        return;
+      }
       const blob = await new Promise<Blob>((resolve, reject) =>
         canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob thất bại.'))), 'image/jpeg', 0.82)
       );
